@@ -1,0 +1,538 @@
+import {apps as production,builtins,registry,runBusinessFlow} from './apps.ts'
+import {spawn,execFile} from 'node:child_process'
+import {once} from 'node:events'
+import {rmSync,writeFileSync} from 'node:fs'
+import {tmpdir} from 'node:os'
+import {join} from 'node:path'
+import {loop} from '../src/loop.ts'
+import {modelKeys} from './modelKeys.ts'
+import {defaultModelLog,setModelLog} from '../src/modelLog.ts'
+import {createTaskStore,defaultTaskStore,MAX_ROWS,type TaskRecord} from '../src/taskStore.ts'
+import {readModelCalls} from '../src/modelLog.ts'
+import {app,BrowserWindow,ipcMain,dialog,safeStorage} from 'electron'
+import {fileURLToPath} from 'node:url'
+import {worker} from '../src/worker.ts'
+import {conversation} from '../src/dify.ts'
+import {createControl} from '../src/control.ts'
+import {classifyIssue,issueGuide} from '../src/safety.ts'
+import {reader,type Target,type Method} from './capture.ts'
+
+const smoke=process.argv.includes('--smoke')
+const apps=smoke?registry([...builtins,{
+  id:'sample',label:'样例单据',hint:'选择单据',area:[.1,.2,.9,.8],
+  async bind(){throw Error('测试窗口禁止设备操作')},sender:()=> '单据'
+}]):production
+const page=new URL('../desktop/index.html',import.meta.url).href
+let driver:ReturnType<typeof worker>|undefined
+let read:ReturnType<typeof reader>|undefined
+let task:{steps:ReturnType<typeof loop>,calls:unknown[]}|undefined
+let flow:{control:ReturnType<typeof createControl>}|undefined
+function stop(){flow?.control.stop(); flow=undefined; task?.steps.return(undefined); task=undefined; driver?.close(); driver=undefined; read=undefined}
+app.on('before-quit',stop)
+app.on('window-all-closed',()=>app.quit())
+let workbench:BrowserWindow|undefined
+function showWorkbench(win:BrowserWindow|undefined){
+  if(!win || win.isDestroyed()) return
+  if(win.isMinimized()) win.restore()
+  win.show()
+  win.focus()
+}
+async function returnToWorkbench(win:BrowserWindow){
+  showWorkbench(win)
+  await new Promise(r=>setTimeout(r,120))
+  if(win.isDestroyed()||driver||task) return false
+  if(!win.isFocused() && process.platform==='win32'){
+    const handle=win.getNativeWindowHandle().readUInt32LE()
+    await new Promise<void>(resolve=>execFile(fileURLToPath(new URL('../.venv/Scripts/python.exe',import.meta.url)),[
+      fileURLToPath(new URL('../python/foreground.py',import.meta.url)),String(handle),String(process.pid)
+    ],{windowsHide:true,timeout:1500},(error,_,stderr)=>{
+      if(smoke && error) console.error('activation',error.code,stderr)
+      resolve()
+    }))
+  }
+  if(win.isDestroyed()||!win.isFocused()) return false
+  win.flashFrame(false)
+  win.webContents.focus()
+  return true
+}
+const smokeTasks=join(tmpdir(),'aispider-smoke-tasks.json')
+const smokeCalls=join(tmpdir(),'aispider-smoke-model-calls.jsonl')
+if(smoke){
+  rmSync(smokeTasks,{force:true})
+  rmSync(smokeCalls,{force:true})
+  setModelLog(smokeCalls)
+  writeFileSync(smokeCalls,[
+    {at:'2026-12-22T11:00:00.000Z',service:'Dify',operation:'check',appType:'workflow',endpoint:'https://api.dify.ai/v1/workflows/run',
+      input:'订单号：SF1234567890 手机号：13800138000',output:'OK',durationMs:120,tokens:1000,status:'ok'},
+    {at:'2026-12-22T11:00:01.000Z',service:'DeepSeek',operation:'check',appType:'chat',endpoint:'https://api.deepseek.com/chat/completions',
+      input:'连接测试',durationMs:80,status:'error',error:'超时'}
+  ].map(row=>JSON.stringify(row)).join('\n')+'\n','utf8')
+} else setModelLog(defaultModelLog())
+const tasks=createTaskStore(smoke?smokeTasks:defaultTaskStore())
+if(smoke){
+  tasks.save({
+  id:'smoke-task',startedAt:'2026-12-22T10:00:00.000Z',updatedAt:'2026-12-22T10:00:10.000Z',
+  config:{goal:'查询网点电话',order:'',method:'auto',maxTurns:8,timeoutMs:60000},
+  status:'interrupted',phase:'等待回复',steps:['主动咨询','等待回复'],
+  rows:[{side:'self',text:'你好，我想查询网点的联系电话'},{side:'agent',text:'请问您咨询哪个网点'}],
+  checkpoint:{sent:['你好，我想查询网点的联系电话'],transferAttempts:0,transferConfirmed:false,modelCalls:0,
+    transferMode:false,transferReason:'',branchSent:false,orderSent:false,consultationSent:false,turns:1}
+})
+  tasks.save({
+    id:'smoke-fault-task',startedAt:'2026-12-22T09:00:00.000Z',updatedAt:'2026-12-22T09:00:12.000Z',endedAt:'2026-12-22T09:00:12.000Z',
+    config:{goal:'查询网点电话',order:'',method:'auto',maxTurns:8,timeoutMs:60000},
+    status:'manual',phase:'人工接管',steps:['主动咨询','等待回复','人工接管'],
+    rows:[{side:'self',text:'你好，我想查询网点的联系电话'}],
+    checkpoint:{sent:['你好，我想查询网点的联系电话'],transferAttempts:2,transferConfirmed:false,modelCalls:1,
+      transferMode:true,transferReason:'目标为转人工',branchSent:false,orderSent:false,consultationSent:false,turns:1},
+    result:{status:'manual',reason:'前台窗口改变，已停止',transferAttempts:2,transferConfirmed:false,modelCalls:1,
+      sent:['你好，我想查询网点的联系电话'],issue:'页面变化',guide:'页面或对话已变化，请核对当前页面与草稿，确认后再继续'},
+    issue:'页面变化',guide:'页面或对话已变化，请核对当前页面与草稿，确认后再继续',error:'前台窗口改变，已停止'
+  })
+}
+else tasks.recoverInterrupted()
+if(!smoke) app.on('second-instance',()=>showWorkbench(workbench))
+if(!smoke && !app.requestSingleInstanceLock()) app.quit()
+else app.whenReady().then(async()=>{
+  const win=new BrowserWindow({width:1300,height:860,minWidth:1000,minHeight:690,show:false,autoHideMenuBar:true,
+    webPreferences:{sandbox:true,contextIsolation:true,nodeIntegration:false,devTools:false,backgroundThrottling:false,
+      preload:fileURLToPath(new URL('./preload.cjs',import.meta.url))}})
+  win.removeMenu()
+  const wc=win.webContents
+  wc.setWindowOpenHandler(()=>({action:'deny'}))
+  wc.on('will-navigate',e=>e.preventDefault())
+  wc.on('render-process-gone',stop)
+  win.on('closed',stop)
+  wc.session.setPermissionRequestHandler((_w,_p,done)=>done(false))
+  wc.session.webRequest.onBeforeRequest({urls:['http://*/*','https://*/*','ws://*/*','wss://*/*']},(_,done)=>done({cancel:true}))
+  const keys=smoke?null:modelKeys(fileURLToPath(new URL('../.local-keys/',import.meta.url)),safeStorage,process.env)
+  let checking=false
+  async function probeModel(name:string){
+    if(task||smoke||driver||checking||!['Dify','DeepSeek'].includes(name)) throw Error('检测不可用')
+    checking=true
+    try {
+      const {response}=await dialog.showMessageBox(win,{type:'question',buttons:['取消','确认检测'],defaultId:0,cancelId:0,
+        message:`是否调用 ${name} 官方服务一次？`,detail:'服务连接成功后会替换本项目该服务的本机加密密钥，即使输出被拦截。仅发送“连接测试，请只回复 OK”，可能计费。Dify 会执行已发布工作流，请先确认无外部写入。'})
+      return response===1 && keys?await keys.check(name):'已取消'
+    } finally {checking=false}
+  }
+  ipcMain.handle('desk',(event,op:string,name:Target,method:any,payload?:any)=>{
+    if(event.sender!==wc || event.senderFrame!==wc.mainFrame || wc.getURL()!==page) throw Error('来源无效')
+    switch(op){
+      case 'businesses': return apps.list()
+      case 'simulate': {
+        const sim=apps.get(name).simulation
+        if(task||driver||checking||!sim||typeof method!=='string'||!Object.hasOwn(sim.scenarios,method)) throw Error('模拟不可用')
+        const port=sim.create(method)
+        task={steps:loop(port),calls:port.calls}
+        return
+      }
+      case 'step': {
+        if(!task) throw Error('模拟已停止')
+        const next=task.steps.next()
+        if(next.done){task=undefined; return null}
+        return {...next.value,calls:task.calls.length}
+      }
+      case 'status': return keys?.status()??{Dify:false,DeepSeek:false}
+      case 'check': return probeModel(name)
+      case 'cancelSimulation':
+        task?.steps.return(undefined)
+        task=undefined
+        return
+      case 'history': return tasks.list()
+      case 'modelCalls': return readModelCalls()
+      case 'flowStart': {
+        const plugin=apps.get(name)
+        const profile=plugin.flow
+        if(!profile) throw Error('该业务不支持自动流程')
+        const config=payload as {goal?:unknown,order?:unknown,method?:unknown,maxTurns?:unknown,timeoutMs?:unknown,resumeFrom?:unknown,confirmed?:unknown}|undefined
+        const goal=typeof config?.goal==='string'?config.goal.trim():''
+        if(!goal) throw Error(`请填写${profile.goalLabel??'任务目标'}`)
+        const order=typeof config?.order==='string'?config.order.trim():''
+        const readMethod=config?.method
+        if(readMethod!=='auto'&&readMethod!=='uia'&&readMethod!=='ocr') throw Error('未知识别策略')
+        const maxTurns=Number(config?.maxTurns)
+        if(!Number.isInteger(maxTurns)||maxTurns<1||maxTurns>50) throw Error('最大轮次需为 1–50')
+        const timeoutMs=Number(config?.timeoutMs)
+        if(!Number.isFinite(timeoutMs)||timeoutMs<5000||timeoutMs>300000) throw Error('回复超时需为 5–300 秒')
+        const resumeFrom=typeof config?.resumeFrom==='string'?config.resumeFrom.trim():''
+        let previous:TaskRecord|undefined
+        if(resumeFrom){
+          if(config?.confirmed!==true) throw Error(profile.confirmError??'请先核对当前页面与对话，再继续历史任务')
+          previous=tasks.get(resumeFrom)
+          if(!previous) throw Error('历史任务不存在')
+          if(!previous.checkpoint) throw Error('历史任务缺少断点信息，无法继续')
+          if(!['interrupted','manual','stopped','error'].includes(previous.status)) throw Error('该历史任务无需继续')
+        }
+        if(smoke||task||driver||flow||checking) throw Error('流程不可用')
+        const emit=(event:unknown)=>{if(!wc.isDestroyed()) wc.send('flow',event)}
+        const log=(message:string)=>emit({kind:'log',message:message.replace('已暂停，按 p 继续，s 停止，m 人工接管','已暂停，可用工作台按钮继续、停止或人工接管')})
+        const control=createControl(log)
+        flow={control}
+        const startedAt=new Date().toISOString()
+        const record:TaskRecord={
+          id:`task-${Date.now().toString(36)}-${Math.random().toString(36).slice(2,6)}`,
+          startedAt,updatedAt:startedAt,
+          config:{goal,order,method:readMethod,maxTurns,timeoutMs},
+          status:'running',phase:'启动',steps:[],rows:[],resumedFrom:previous?.id,
+          checkpoint:previous?.checkpoint?{...previous.checkpoint,sent:previous.checkpoint.sent.slice()}:undefined
+        }
+        tasks.save(record)
+        const persist=()=>{
+          record.updatedAt=new Date().toISOString()
+          tasks.save(record)
+        }
+        let monitor:{phase?:string,rows?:{side:string,text:string}[]}={}
+        const progress=(update:{phase?:string,rows?:{side:string,text:string}[]})=>{
+          monitor={...monitor,...update}
+          if(update.phase){
+            record.phase=update.phase
+            if(record.steps.at(-1)!==update.phase) record.steps=[...record.steps,update.phase]
+          }
+          if(update.rows) record.rows=update.rows.slice(-MAX_ROWS).map(row=>({...row}))
+          persist()
+          emit({kind:'progress',...monitor})
+        }
+        const local=worker()
+        driver=local
+        void (async()=>{
+          let handoff=false
+          try {
+            await plugin.bind(local,log,'start')
+            if(control.state()==='stopped'||control.state()==='manual'){
+              handoff=control.state()==='manual'
+              const reason=handoff?'已切换人工接管，停止自动发送':'用户已停止自动发送'
+              record.status=handoff?'manual':'stopped'
+              record.phase='人工接管'
+              record.endedAt=new Date().toISOString()
+              const kind=handoff?classifyIssue(reason):undefined, guide=kind?issueGuide(kind):undefined
+              record.issue=kind; record.guide=guide
+              record.result={status:'manual',reason,transferAttempts:0,transferConfirmed:false,modelCalls:0,sent:[],issue:kind,guide}
+              persist()
+              emit({kind:'result',status:'manual',reason,phase:'人工接管',sent:[],transferAttempts:0,transferConfirmed:false,modelCalls:0,control:control.state(),issue:kind,guide})
+              return
+            }
+            const difyKey=keys?.key('Dify')??''
+            if(difyKey){
+              process.env.DIFY_API_KEY=difyKey
+              process.env.DIFY_BASE_URL??='https://api.dify.ai/v1'
+              process.env.DIFY_APP_TYPE??='workflow'
+            }
+            const result=await runBusinessFlow(local,name,{goal,order,method:readMethod,maxTurns,timeoutMs,reply:conversation(),control,log,onProgress:progress,resume:previous?.checkpoint,onState:state=>{record.checkpoint=state;persist()}},apps)
+            handoff=result.status==='manual'&&control.state()!=='stopped'
+            record.status=control.state()==='stopped'?'stopped':result.status==='manual'?'manual':'done'
+            record.phase=result.phase
+            record.endedAt=new Date().toISOString()
+            const issue=handoff&&result.status==='manual'?result.issue:undefined
+            const guide=issue?result.guide:undefined
+            record.issue=issue; record.guide=guide
+            record.result={status:result.status,reason:result.reason,transferAttempts:result.transferAttempts,transferConfirmed:result.transferConfirmed,modelCalls:result.modelCalls,sent:result.sent.slice(),issue,guide}
+            persist()
+            emit({kind:'result',...result,issue,guide,control:control.state()})
+          } catch(error) {
+            const message=error instanceof Error?error.message:String(error)
+            const stopped=control.state()==='stopped'
+            handoff=!stopped
+            const issue=stopped?undefined:classifyIssue(message)
+            const guide=issue?issueGuide(issue):undefined
+            record.status=stopped?'stopped':'manual'
+            record.phase=stopped?'已停止':'人工接管'
+            record.error=message
+            record.issue=issue; record.guide=guide
+            record.endedAt=new Date().toISOString()
+            const cp=record.checkpoint
+            record.result={status:stopped?'stopped':'manual',reason:message,transferAttempts:cp?.transferAttempts??0,transferConfirmed:cp?.transferConfirmed??false,modelCalls:cp?.modelCalls??0,sent:cp?.sent?.slice()??[],issue,guide}
+            persist()
+            emit({kind:'error',message,control:control.state(),status:record.status,issue,guide})
+          } finally {
+            if(driver===local){local.close();driver=undefined}
+            if(flow?.control===control) flow=undefined
+            if(!handoff) await returnToWorkbench(win)
+          }
+        })()
+        return true
+      }
+      case 'flowControl': {
+        if(!flow) throw Error('流程未运行')
+        if(method==='pause') flow.control.pause()
+        else if(method==='resume') flow.control.resume()
+        else if(method==='stop') flow.control.stop()
+        else if(method==='takeover') flow.control.takeover()
+        else throw Error('未知流程控制')
+        return flow.control.state()
+      }
+      case 'stop':
+        stop()
+        return apps.get(name).returnFocus?returnToWorkbench(win):true
+      case 'clearLogin': {
+        const clear=apps.get(name).clearLogin
+        if(!clear) throw Error('该业务无需清除登录态')
+        return clear(driver)
+      }
+      case 'start': {
+        if(smoke && name==='zhongtong' && !task) return reader({async call(op){
+          if(op==='focus'||op==='bind') return true
+          if(op==='crop') return 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII='
+          if(op==='scan') return [.3,.6].map(y=>({role:'Text',x:.3,y,text:'你好'}))
+          throw Error('禁止设备操作')
+        }},name,method)()
+        if(task||driver||smoke||checking) throw Error('采集不可用')
+        apps.get(name)
+        const local=worker()
+        try { read=reader(local,name,method,message=>{if(driver===local && !wc.isDestroyed()) wc.send('stage',message)},apps,'start'); driver=local }
+        catch(error){local.close(); throw error}
+        return read()
+      }
+      case 'next': if(read) return read(); break
+    }
+    throw Error('不支持该操作')
+  })
+  await win.loadURL(page)
+  if(!smoke){
+    workbench=win
+    win.show()
+    return
+  }
+  const navigation=await wc.executeJavaScript(`(async()=>{
+    for(let i=0;i<100 && (!document.querySelector('select') || !document.body.innerText.includes('历史任务与断点恢复') || !document.body.innerText.includes('调用 2 次'));i++) await new Promise(r=>setTimeout(r,20))
+    const target=document.querySelector('select'); target.value='zhongtong'; target.dispatchEvent(new Event('change'))
+    await Promise.resolve()
+    const text=document.body.innerText
+    return text.includes('自动进入官网客服') && !text.includes('5 秒内切换前台') && document.querySelectorAll('aside button').length===4 &&
+      ['自动流程','咨询目标','快递单号（可选）','最大轮次','回复超时（秒）','实时执行监控','当前状态','执行步骤','识别区域','对话记录','历史任务与断点恢复','模型调用监控'].every(label=>text.includes(label)) &&
+      text.includes('调用 2 次') && text.includes('成功 1') && text.includes('拦截 0') && text.includes('错误 1') &&
+      text.includes('Token 1000') && text.includes('估算费用 ¥0.0010') && text.includes('平均耗时 100 ms') && text.includes('1000 Token · ¥0.0010') && text.includes('超时') &&
+      text.includes('订单号：[已脱敏]') && !text.includes('SF1234567890') && !text.includes('13800138000') &&
+      text.includes('X 20–97% / Y 22–74%') &&
+      document.querySelectorAll('aside input').length===5 &&
+      [...document.querySelectorAll('header button')].some(b=>b.textContent==='清除登录态')
+  })()`)
+  if(!navigation) throw Error('导航提示或独立检测按钮缺失')
+  console.log('PASS navigation UI + two service controls + flow config')
+  const flowUi=await wc.executeJavaScript(`(async()=>{
+    const bad=config=>window.desk.flowStart('zhongtong',config).then(()=>false,()=>true)
+    if(!await bad({goal:'',order:'',method:'auto',maxTurns:8,timeoutMs:60000})) return false
+    if(!await bad({goal:'查询网点电话',order:'',method:'auto',maxTurns:0,timeoutMs:60000})) return false
+    if(!await bad({goal:'查询网点电话',order:'',method:'auto',maxTurns:8,timeoutMs:1000})) return false
+    if(!await bad({goal:'查询网点电话',order:'',method:'ocr',maxTurns:8,timeoutMs:60000})) return false
+    const start=[...document.querySelectorAll('aside button')].find(b=>b.textContent==='开始流程')
+    const goal=[...document.querySelectorAll('aside label')].find(l=>l.textContent.includes('咨询目标'))?.querySelector('input')
+    if(!start||!goal) return false
+    goal.value='查询网点电话'; goal.dispatchEvent(new Event('input')); await Promise.resolve()
+    start.click()
+    for(let i=0;i<40&&!document.body.innerText.includes('流程不可用');i++) await new Promise(r=>setTimeout(r,50))
+    return document.body.innerText.includes('流程不可用') && document.querySelector('header b').textContent==='流程失败'
+  })()`)
+  if(!flowUi) throw Error('流程配置或启动校验失败')
+  console.log('PASS flow config validation')
+  const taskHistory=await wc.executeJavaScript(`(async()=>{
+    const wait=ms=>new Promise(r=>setTimeout(r,ms))
+    const text=()=>document.body.innerText
+    const list=await window.desk.history()
+    if(!Array.isArray(list)||!list.some(item=>item.id==='smoke-task'&&item.status==='interrupted')) return {ok:false,step:'list'}
+    if(!text().includes('查询网点电话')||!text().includes('异常退出')||!text().includes('你好，我想查询网点的联系电话')||!text().includes('请问您咨询哪个网点')) return {ok:false,step:'detail'}
+    const box=[...document.querySelectorAll('aside label')].find(l=>l.textContent.includes('我已核对当前客服页面与对话'))?.querySelector('input')
+    const resume=[...document.querySelectorAll('aside button')].find(b=>b.textContent==='继续上次任务')
+    if(!box||!resume||box.checked||!resume.disabled) return {ok:false,step:'controls'}
+    const unconfirmed=await window.desk.flowStart('zhongtong',{goal:'查询网点电话',order:'',method:'auto',maxTurns:8,timeoutMs:60000,resumeFrom:'smoke-task'}).then(()=>false,e=>String(e).includes('请先核对当前客服页面'))
+    if(!unconfirmed) return {ok:false,step:'unconfirmed'}
+    box.click(); await Promise.resolve()
+    if(resume.disabled) return {ok:false,step:'enable'}
+    resume.click()
+    for(let i=0;i<40&&!text().includes('流程不可用');i++) await wait(50)
+    const goal=[...document.querySelectorAll('aside label')].find(l=>l.textContent.includes('咨询目标'))?.querySelector('input')
+    const timeout=[...document.querySelectorAll('aside label')].find(l=>l.textContent.includes('回复超时'))?.querySelector('input')
+    if(!text().includes('流程不可用')||goal?.value!=='查询网点电话'||timeout?.value!=='60'||document.querySelector('header b').textContent!=='流程失败') return {ok:false,step:'resume',goal:goal?.value,timeout:timeout?.value}
+    return {ok:true}
+  })()`)
+  if(!taskHistory.ok) throw Error('历史任务与断点恢复检查失败 '+taskHistory.step)
+  console.log('PASS task history and resume')
+  const faultHistory=await wc.executeJavaScript(`(async()=>{
+    const wait=ms=>new Promise(r=>setTimeout(r,ms))
+    const sel=[...document.querySelectorAll('aside label')].find(l=>l.textContent.includes('历史任务'))?.querySelector('select')
+    if(!sel) return {ok:false,step:'select'}
+    sel.value='smoke-fault-task'; sel.dispatchEvent(new Event('change')); await wait(80)
+    const box=document.querySelector('aside .history')?.innerText??''
+    if(!box.includes('目标：查询网点电话')) return {ok:false,step:'select-detail',box}
+    if(!box.includes('异常类型：页面变化')) return {ok:false,step:'issue',box}
+    if(!box.includes('人工接管建议：页面或对话已变化，请核对当前页面与草稿，确认后再继续')) return {ok:false,step:'guide',box}
+    if(!box.includes('结果：需人工接管 · 前台窗口改变，已停止（转人工 2 次，模型 1 次）')) return {ok:false,step:'result',box}
+    if(box.includes('错误：')) return {ok:false,step:'duplicate-error',box}
+    if(document.querySelectorAll('aside button').length!==4||document.querySelectorAll('aside input').length!==5) return {ok:false,step:'controls'}
+    sel.value='smoke-task'; sel.dispatchEvent(new Event('change')); await wait(80)
+    return {ok:true}
+  })()`)
+  if(!faultHistory.ok) throw Error('历史异常详情检查失败 '+faultHistory.step)
+  console.log('PASS history fault details')
+  const modelMonitor=await wc.executeJavaScript(`(async()=>{
+    const data=await window.desk.modelCalls()
+    if(!data||data.rows.length!==2) return {ok:false,step:'rows'}
+    const s=data.summary
+    if(s.total!==2||s.ok!==1||s.blocked!==0||s.error!==1||s.tokens!==1000||Math.abs(s.cost-0.001)>1e-9||s.avgDurationMs!==100) return {ok:false,step:'summary',summary:s}
+    const raw=JSON.stringify(data)
+    if(raw.includes('SF1234567890')||raw.includes('13800138000')) return {ok:false,step:'sanitize'}
+    if(!raw.includes('订单号：[已脱敏]')||!raw.includes('手机号：[已脱敏]')) return {ok:false,step:'mask'}
+    const text=document.body.innerText
+    if(!text.includes('模型调用监控')||!text.includes('调用 2 次')||!text.includes('估算费用 ¥0.0010')||text.includes('SF1234567890')||text.includes('13800138000')) return {ok:false,step:'text'}
+    return {ok:true}
+  })()`)
+  if(!modelMonitor.ok) throw Error('模型调用监控检查失败 '+modelMonitor.step)
+  console.log('PASS model call monitor')
+  wc.send('flow',{kind:'error',message:'已进入中通登录页，请本人登录后继续',control:'running',status:'manual',issue:'登录失效',guide:'请在专用浏览器完成登录，核对客服页面后从历史任务继续'})
+  const abnormalUi=await wc.executeJavaScript(`(async()=>{
+    const wait=ms=>new Promise(r=>setTimeout(r,ms))
+    for(let i=0;i<40&&document.querySelector('header b')?.textContent!=='待人工接管';i++) await wait(50)
+    const text=document.body.innerText
+    if(document.querySelector('header b')?.textContent!=='待人工接管') return {ok:false,step:'state'}
+    if(!text.includes('异常安全暂停：登录失效')||!text.includes('异常类型')||!text.includes('人工接管建议')||!text.includes('请在专用浏览器完成登录')) return {ok:false,step:'text'}
+    if(document.querySelectorAll('aside button').length!==4||document.querySelectorAll('aside input').length!==5) return {ok:false,step:'controls'}
+    return {ok:true}
+  })()`)
+  if(!abnormalUi.ok) throw Error('异常人工接管展示检查失败 '+abnormalUi.step)
+  console.log('PASS abnormal manual takeover ui')
+  const paused=await wc.executeJavaScript(`(async()=>{
+    const btn=t=>[...document.querySelectorAll('nav button')].find(b=>b.textContent===t)
+    const wait=ms=>new Promise(r=>setTimeout(r,ms))
+    btn('模拟对话').click()
+    for(let i=0;i<60&&!document.querySelector('.draft');i++) await wait(50)
+    if(btn('暂停').disabled||!document.querySelector('.draft')) return false
+    btn('暂停').click(); await wait(600)
+    if(!btn('继续')||document.querySelectorAll('.results .row').length) return false
+    btn('继续').click(); await wait(200)
+    if(document.querySelectorAll('.results .row').length!==1) return false
+    btn('停止').click(); await wait(550)
+    return document.querySelector('header b').textContent==='已停止' && document.querySelectorAll('.results .row').length===1 && await window.desk.step().then(()=>false,()=>true)
+  })()`)
+  if(!paused) throw Error('暂停、继续或停止检查失败')
+  console.log('PASS draft pause resume stop')
+  const simulated=await wc.executeJavaScript(`(async()=>{
+    const start=[...document.querySelectorAll('button')].find(b=>b.textContent==='模拟对话')
+    if(!start) return false
+    start.click()
+    for(let i=0;i<100;i++){
+      await new Promise(r=>setTimeout(r,100))
+      if(document.body.innerText.includes('模拟结束')) return document.body.innerText.includes('目标完成') && document.body.innerText.includes('3 次') && document.querySelectorAll('.results .row').length===4
+    }
+    return false
+  })()`)
+  if(!simulated) throw Error('模拟对话未完成四条回读')
+  console.log('PASS offline conversation')
+  const tracking=await wc.executeJavaScript(`(async()=>{
+    const select=document.querySelector('option[value="tracking"]')?.parentElement
+    if(!select) return false
+    select.value='tracking'; select.dispatchEvent(new Event('change'))
+    await Promise.resolve()
+    ;[...document.querySelectorAll('button')].find(b=>b.textContent==='模拟对话').click()
+    for(let i=0;i<150;i++){
+      await new Promise(r=>setTimeout(r,100))
+      if(document.body.innerText.includes('模拟结束')){
+        const rows=[...document.querySelectorAll('.results .row')]
+        return rows.length===3 && ['请问我的快递到哪里了？','请提供快递单号','700000000016'].every((s,i)=>rows[i].innerText.includes(s)) && document.body.innerText.includes('已报单号，停止')
+      }
+    }
+    return false
+  })()`)
+  if(!tracking) throw Error('查件报号即停未通过')
+  console.log('PASS tracking stop')
+  const isolated=await wc.executeJavaScript(`(async()=>{
+    const el=document.querySelector('select')
+    el.value='notepad'; el.dispatchEvent(new Event('change')); await Promise.resolve()
+    const text=document.body.innerText
+    return text.includes('选择业务') && text.includes('5 秒内切换前台') && !text.includes('自动流程') &&
+      ![...document.querySelectorAll('header button')].some(b=>b.textContent==='清除登录态') &&
+      !/模拟对话|模拟 Dify|目标完成|MOCK-001|固定欢迎栏/.test(text)
+  })()`)
+  if(!isolated) throw Error('业务切换未隔离')
+  console.log('PASS business isolation')
+  const extension=await wc.executeJavaScript(`(async()=>{
+    const el=document.querySelector('select')
+    el.value='sample'; el.dispatchEvent(new Event('change')); await Promise.resolve()
+    const text=document.body.innerText
+    const refused=await window.desk.simulate('sample','normal').then(()=>false,()=>true)
+    return refused && text.includes('样例单据') && text.includes('选择单据') && text.includes('X 10–90% / Y 20–80%') && !text.includes('模拟对话') &&
+      !text.includes('自动流程') && ![...document.querySelectorAll('header button')].some(b=>b.textContent==='清除登录态')
+  })()`)
+  if(!extension) throw Error('第三方样例业务展示失败')
+  console.log('PASS sample business')
+  const workflowUi=await wc.executeJavaScript(`(async()=>{
+    const wait=ms=>new Promise(r=>setTimeout(r,ms))
+    const text=()=>document.body.innerText
+    const open=[...document.querySelectorAll('header button')].find(b=>b.textContent==='流程编排')
+    if(!open) return {ok:false,step:'open'}
+    open.click(); await wait(80)
+    if(!text().includes('可视化流程编排')||!text().includes('离线试运行')) return {ok:false,step:'title'}
+    if(document.querySelectorAll('.wf-step').length!==6) return {ok:false,step:'blocks',count:document.querySelectorAll('.wf-step').length}
+    const types=[...document.querySelectorAll('.wf-head b')].map(b=>b.textContent)
+    if(!['固定操作','条件判断','循环','模型调用'].every(t=>types.includes(t))) return {ok:false,step:'types',types}
+    if(![...document.querySelectorAll('.wf-toolbar select')].some(s=>s.querySelector('option[value="demo"]'))||!text().includes('示例：查件流程')) return {ok:false,step:'template'}
+    if(![...document.querySelectorAll('.wf-head button')].some(b=>b.textContent==='删除')||![...document.querySelectorAll('.wf-head button')].some(b=>b.textContent==='上移')||![...document.querySelectorAll('.wf-head button')].some(b=>b.textContent==='下移')) return {ok:false,step:'controls'}
+    const typeSel=[...document.querySelectorAll('.wf-toolbar label')].find(l=>l.textContent.includes('新增步骤类型'))?.querySelector('select')
+    if(!typeSel) return {ok:false,step:'typesel'}
+    const before=document.querySelectorAll('.wf-step').length
+    typeSel.value='action'; typeSel.dispatchEvent(new Event('change')); await wait(40)
+    ;[...document.querySelectorAll('button')].find(b=>b.textContent==='+ 添加到根').click(); await wait(60)
+    if(document.querySelectorAll('.wf-step').length!==before+1) return {ok:false,step:'add',count:document.querySelectorAll('.wf-step').length}
+    ;[...document.querySelectorAll('.wf-head button')].filter(b=>b.textContent==='删除').at(-1).click(); await wait(60)
+    if(document.querySelectorAll('.wf-step').length!==before) return {ok:false,step:'remove',count:document.querySelectorAll('.wf-step').length}
+    ;[...document.querySelectorAll('button')].find(b=>b.textContent==='离线试运行').click()
+    for(let i=0;i<60&&!text().includes('完成 · 步骤')&&!text().includes('试运行失败');i++) await wait(50)
+    if(!text().includes('完成 · 步骤 6 · 模型调用 3 次 · 不调用真实模型')) return {ok:false,step:'run',result:document.querySelector('.wf-result')?.innerText}
+    if(!text().includes('advice = 建议核对单号并回复')||!text().includes('summary = 已总结')||!text().includes('模型调用 model-1')) return {ok:false,step:'result',result:document.querySelector('.wf-result')?.innerText}
+    if(!text().includes('条件判断 check-1')||!text().includes('循环 loop-1 · 第 2/2 次')) return {ok:false,step:'logs'}
+    const back=[...document.querySelectorAll('header button')].find(b=>b.textContent==='返回工作台')
+    if(!back) return {ok:false,step:'back'}
+    back.click(); await wait(80)
+    if(document.querySelector('.workflow')||!text().includes('选择业务')||![...document.querySelectorAll('button')].some(b=>b.textContent==='开始采集')) return {ok:false,step:'close'}
+    return {ok:true}
+  })()`)
+  if(!workflowUi.ok) throw Error('流程编排检查失败 '+workflowUi.step+' '+JSON.stringify(workflowUi))
+  console.log('PASS workflow visual editor and offline run')
+  const ok=await wc.executeJavaScript(`(async()=>document.querySelector('button') && document.body.innerText.includes('开始采集') && typeof require==='undefined' && typeof (await window.desk.status()).Dify==='boolean')()`)
+  if(!ok) throw Error('界面或隔离验证失败')
+  await wc.executeJavaScript(`window.desk.stop('notepad')`)
+  if(win.isVisible()) throw Error('记事本不应自动回台')
+  await wc.executeJavaScript(`window.desk.stop('zhongtong')`)
+  if(!win.isVisible() || !win.isFocused()) throw Error('中通结束后工作台未回到前台')
+  console.log('PASS return focus')
+  if(process.platform==='win32') for(const minimized of [false,true]){
+    if(minimized) win.minimize()
+    const other=spawn(fileURLToPath(new URL('../.venv/Scripts/python.exe',import.meta.url)),['-u','-c',`
+import tkinter as tk, win32gui as gui
+from pywinauto import Desktop
+root=tk.Tk()
+root.title('AIspider focus test')
+root.update()
+h=gui.GetAncestor(root.winfo_id(),2)
+Desktop(backend='win32').window(handle=h).set_focus()
+root.after(200,lambda:print(int(gui.GetForegroundWindow()==h)))
+root.after(8000,root.destroy)
+root.mainloop()`],{windowsHide:true,stdio:['ignore','pipe','inherit']})
+    try {
+      const [ready]=await Promise.race([once(other.stdout,'data'),once(other,'exit')])
+      if(String(ready).trim()!=='1'||win.isFocused()) throw Error('外部窗口未获得前台')
+      const originalFocus=win.focus, originalShow=win.show
+      if(!minimized){win.focus=()=>{}; win.show=()=>{}}
+      try {await wc.executeJavaScript(`window.desk.stop('zhongtong')`)}
+      finally {win.focus=originalFocus; win.show=originalShow}
+      await new Promise(r=>setTimeout(r,300))
+      if(win.isMinimized()||!win.isFocused()||!await wc.executeJavaScript('document.hasFocus()')) throw Error('跨进程回台失败')
+      console.log('PASS external focus minimized='+minimized)
+    } finally {other.kill()}
+  }
+  const review=await wc.executeJavaScript(`(async()=>{
+    const el=document.querySelector('select')
+    el.value='zhongtong'; el.dispatchEvent(new Event('change')); await Promise.resolve()
+    document.querySelector('nav button').click()
+    for(let i=0;i<50&&!document.querySelector('.row select');i++) await new Promise(r=>setTimeout(r,30))
+    const rows=document.querySelectorAll('.row select')
+    if(rows.length!==2||document.querySelectorAll('.numbered').length!==2||!document.body.innerText.includes('已核对对话 0')) return false
+    rows[1].value='客服';rows[1].dispatchEvent(new Event('change')); await Promise.resolve()
+    return rows[0].value==='' && document.body.innerText.includes('已核对对话 1') && document.body.scrollWidth<=innerWidth
+  })()`)
+  if(!review) throw Error('同文候选核对失败')
+  console.log('PASS candidate review')
+  const probe=worker()
+  try {if(await probe.call('ping')!=='就绪') throw Error('worker 未就绪')} finally {probe.close()}
+  console.log('PASS Vue + isolated preload + worker ping')
+  app.quit()
+}).catch(error=>{console.error(error);app.exit(1)})

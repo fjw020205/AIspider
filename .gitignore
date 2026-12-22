@@ -1,0 +1,13 @@
+.venv/
+node_modules/
+.env*
+/.local-keys/
+__pycache__/
+*.log
+*.png
+!docs/screenshots/*.png
+release/
+dist/
+.screenshots/
+.trae-html-share-packages/
+local-notes.md

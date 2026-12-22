@@ -1,0 +1,366 @@
+# WORK.md · AIspider（2026-12-18）
+
+下一步：开发55 已完成公开演示与 v1.0.0 推送（README 首页加入工作台真实只读采集截图与中通在线客服真实对话截图、`local-notes.md` 更新并加入 `.gitignore`、Git 初始化提交打 `v1.0.0` 标签并推送公开仓库 `fjw020205/AIspider`，Node 132 / Python 75 / 构建 / 冒烟 17 / ops-check PASS 7 回归通过；后续待本人用 `.\start.cmd` 做真实扫码登录等待与采集复测）。此前已修复“stop 未关闭专用浏览器窗口”（开发54：`tools/stop.ps1` 默认关闭工作台、Python 执行器与专用浏览器全部进程并复查残留，新增 `-KeepBrowser` 保留开关，旧 `-IncludeBrowser` 兼容；同步 start 提示与 README；实测 8 个专用浏览器进程执行 `.\stop.cmd` 后清空、窗口关闭）。此前已修复“登录等待阶段前台切换导致 `前台窗口改变，已停止` 中断采集并反复要求登录”（开发53：首页登录等待期间失焦/窗口变化改为记录一次暂停等待提示并以非固定方式重新绑定，期间不操作，客服页与操作阶段失焦停止保护不变；C53-1 先红并通过事实变异验证），已关闭遗留工作台与专用浏览器进程，待用户用 `.\start.cmd` 重启工作台后实测：点击采集→在浏览器扫码登录并保持浏览器打开→工作台确认登录并进入客服页→关闭专用浏览器→再点采集仍保持登录；快捷启停脚本 `start.cmd`/`stop.cmd`（调用 `tools/start.ps1`/`tools/stop.ps1`，启动构建并后台拉起工作台，关闭工作台与 `python/worker.py` 执行器，`-IncludeBrowser` 可一并关闭专用浏览器）已实测启停与重复启动；第三阶段第26轮打包交付已完成，第三阶段第25轮（第二个真实业务接入）按用户要求跳过；后续待定（第25轮新业务接入、真实视觉模型识别、真实转人工后咨询闭环、流程编排接入真实适配器/持久化，真实验证需另行授权且每阶段最多一次）。开发50（第三阶段第26轮）打包交付已完成：新增 `config/release.json`（版本 1.0.0）、`tools/release.ts`（配置校验、启动器、版本说明、测试报告、临时目录整体替换与失败保护，生成 `release/AIspider-<版本>`）、`tools/ops-check.ps1`（读 `WORK.md` 巡检区输出 PASS/FAIL/SKIP）、`tests/release.test.ts` 5 条，`package.json` 增 `version` 与 `release`/`ops:check` 脚本、`.gitignore` 追加 `release/`、`README.md` 增打包与巡检说明、`WORK.md` 巡检区落 7 项，实际以 `--no-runtime` 生成 `release/AIspider-1.0.0` 与 `docs/测试报告.md`；`node --test tests/release.test.ts` 5 pass、`npm.cmd test` 130 pass、Python 73 OK、构建退出 0、桌面冒烟 PASS 17、`ops:check` PASS 6 / SKIP 1，版本校验/失败保护/巡检失败判定三项变异先红后绿；未复制运行时做独立机器启动验收、未做安装包/签名/自动更新/远端发布/Git tag，第三阶段第25轮跳过。开发49（第三阶段第24轮）可视化流程编排离线交付已完成：新增 `src/workflow.ts` 注入式纯引擎（声明校验、固定操作白名单、条件/循环/模型调用、检查点与步数上限、输出隔离不执行、失败不重试）与 `tests/workflow.test.ts` 6 条，工作台 header 新增「流程编排」面板（步骤块增删/移动/编辑、示例模板、本地离线试运行）及冒烟 `workflow visual editor and offline run`，`npm.cmd test` 125 pass、Python 73 OK、构建退出 0、桌面冒烟全部 PASS，条件分支改坏变异先红后绿；未接真实模型/设备/客服、未持久化流程。开发48（第三阶段第23轮）业务插件标准化离线交付已完成：`desktop/apps.ts` 插件可声明 `capture/flow/clearLogin` 且列表剥离所有回调，`runBusinessFlow` 统一调度流程，采集/主进程/界面去除业务写死，新增 `tests/plugin.test.ts` 4 条与能力开关冒烟断言，`npm.cmd test` 119 pass、Python 73 OK、构建退出 0、桌面冒烟全部 PASS，采集配置禁用与流程入口绕过两项变异先红后绿；未接第二真实业务、未连接真实客服、未调用真实模型。开发47（第三阶段第22轮）通用执行引擎离线交付已完成：新增 `src/engine.ts` 与 `tests/engine.test.ts`（10 条），中通 flow 与记事本只读接入，全量 Node 115 / Python 73 / 构建 / 冒烟通过，点击校验忽略与 OCR 回退禁用两项变异先红后绿；未连接真实客服、未发起真实模型调用、未发送真实消息。开发46（第二阶段第22轮）离线收口已完成：首次读取异常统一归为人工接管并保留断点计数，新增 R22 单测与历史异常详情冒烟。开发45 真实故障注入复验已完成（断点 resume、未发送未重试：页面变化/登录失效/等待超时/模型网络故障均安全暂停为人工接管；模型故障仅在独立客户端验证，真实物理断网/代理与真实客服侧变化仍未验）。真实客服链路禁止反复连接，确需真实验证先经用户授权且每阶段最多一次；开发45 授权真实验证已完成（真实发送两条「人工客服」成功、未触发鼠标守卫、未重试，达 `maxTurns=1` 以人工接管结束），下次真实验证前先只读确认页面与前台，如需定位守卫先记录进出光标/前台日志。
+
+项目约束：不要过度解耦。避免为单一用途拆过多层、接口或抽象；保持简单直接、按需分层，新增抽象必须有明确收益，不为“以后可能”提前设计。真实会话边界：禁止反复连接真实客服做测试，每阶段最多一次授权验证，只发送正常咨询文本，发送失败不自动重发。窗口操作边界：打开专用浏览器后只最大化一次，已最大化不重复操作；禁止用 `SW_RESTORE` 或 `restore()` 反复还原中通窗口造成最大化/窗口化抖动。冒烟注意：`npm.cmd run desktop:smoke` 的 `external focus` 断言依赖真实前台焦点，运行期间避免抢占前台，失败时先直接重跑确认。PowerShell 5 工具脚本（如 `tools/ops-check.ps1`）必须保存为 UTF-8 带 BOM；`WORK.md` 巡检表格单元格命令不得包含 `|`，嵌套 PowerShell 命令由脚本以 `-EncodedCommand` 执行；疑似密钥扫描对登记的测试假密钥占位串 `sk-abcdefghijklmnopqrstuvwx` 先去噪。
+
+开发55 T2+M（README 演示截图、本地草稿隔离与 v1.0.0 公开推送）：在专用浏览器真实在线客服页面已登录状态下，工作台以 `--remote-debugging-port=9222` 启动并经 CDP 选择「中通客服」执行一次只读「开始采集」（不点开始流程、不发消息、不调模型），返回已完成、候选 3 条；渲染进程 CDP 截图保存 `docs/screenshots/workbench.png`，专用浏览器 CDP 截取 `kf.zto.com` 内容区保存 `docs/screenshots/real-chat.png`，人工核对无地址栏/令牌/手机号/订单号/姓名后插入 `README.md` 首页；`.gitignore` 增加 `!docs/screenshots/*.png` 白名单并忽略 `local-notes.md`、`dist/`、`.screenshots/`、`.trae-html-share-packages/`；更新 `local-notes.md` 为当前验证与边界；回归 Node 132 pass / Python 75 OK / 构建 0 / 冒烟全 PASS；`git init -b main`、提交、annotated tag `v1.0.0`、`gh repo create fjw020205/AIspider --public`、推送 `main` 与标签并建 GitHub Release；`ops-check` 提交后 PASS 7 / SKIP 0。遗留：真实扫码登录等待修复后的本人复测、跨机器发布包启动验证、CI/安装包/签名/自动更新未做。
+
+开发54 T2+M（stop 默认关闭专用浏览器）：`tools/stop.ps1` 将 `$closeBrowser` 改为默认开启（`-IncludeBrowser` 兼容，新增 `-KeepBrowser` 保留），按专用配置目录匹配全部 msedge/chrome 进程，主进程先 `CloseMainWindow` 等待再对全部残留进程强制关闭；同步 `tools/start.ps1` 提示与 `README.md`。实测 8 个专用浏览器进程执行 `.\stop.cmd` 后输出“专用浏览器 8 个进程”并复查“专用浏览器进程已清空”。回退：恢复 `tools/stop.ps1` 默认仅 `$IncludeBrowser` 关闭浏览器的旧分支、恢复 `start.ps1` 与 `README.md` 旧说明即可（无 Git 节点）。未验证：真实拉起浏览器复验 `-KeepBrowser` 与 `-IncludeBrowser` 分支。
+
+开发53 T2+M（修复登录等待期间前台切换中断采集）：`src/targets/zhongtong.ts` 的 `waitReady(page,timeout,recoverForeground=false)` 增加登录等待恢复分支，仅首页 `waitReady(home,LOGIN_WAIT_MS,true)` 对“前台窗口改变/窗口位置或大小改变/窗口进程或线程改变，已停止”记录一次“浏览器不在前台，已暂停等待，期间不操作，请切回浏览器继续登录”并返回 false 继续轮询；恢复分支置 `fresh=true`，下一次 `bind` 以 `waiting=false` 非固定重绑当前前台，成功后恢复固定等待，期间不执行点击输入，客服页等待与正式操作阶段失焦保护不变，未改 `python/*.py`。测试：`tests/target.test.ts` 新增 C53-1（旧实现先红，临时改回 `waitReady(home,LOGIN_WAIT_MS)` 事实变异再次变红，恢复后绿）；`npm.cmd test` 132 pass、Python `Ran 75 tests OK`、`npm.cmd run build` 退出 0、`npm.cmd run desktop:smoke` 全部 PASS、`npm.cmd run release -- --no-runtime` 退出 0、`npm.cmd run ops:check` PASS 6 / SKIP 1。回退：移除 `recoverForeground` 参数与恢复分支、恢复调用为 `waitReady(home,LOGIN_WAIT_MS)` 并删除 C53-1 用例与本轮文档记录（无 Git 节点）。未验证：真实扫码登录失焦场景待用户重启工作台复测，未连接真实客服。
+
+开发50 T2+M（第三阶段第26轮打包交付）：新增 `config/release.json`（`name=AIspider`、`version=1.0.0`、`entry=dist/main.mjs`、`artifact=AIspider-{version}`、文件清单含 `dist/main.mjs/preload.cjs/ui.js`、`desktop/index.html/style.css/models.ps1`、`python/*.py`、`requirements.txt`、`README.md`、`config/release.json`，运行时来源 `node_modules/electron/dist` 与 `.venv`）；新增 `tools/release.ts` 导出 `validateReleaseConfig`（应用名/主.次.修版本/非空安全相对路径/入口必须在清单中/运行时路径安全，中文报错）、`launcherScript`（优先 `electron\electron.exe`，回退 `node_modules\electron\dist\electron.exe` 与 `AISPIDER_ELECTRON`，缺 Electron 或 `.venv` 时明确提示）、`releaseNote`（版本/日期/变更/回滚/无版本库未打 tag）、`testReport`（检查结果表与固定“哪些测试是看着失败过的/拦截类是否做过反向验证/未验证”小节）、`stageRelease`（项目 `package.json` 版本与发布配置不一致拒绝；检查失败先抛错且不动旧包；写 `<artifact>.tmp-<pid>-<ts>` 后 `rmSync`+`renameSync` 整体替换；`runtime:'copy'` 复制 `.venv` 与 Electron 并校验存在），CLI `node tools/release.ts` 依次跑 `npm.cmd test`、Python unittest、`npm.cmd run build`、`npm.cmd run desktop:smoke`，支持 `--no-runtime`/`--skip-smoke`，失败写 `docs/测试报告.md` 并 exit 1，全部通过写发布包并同步 `docs/测试报告.md`。新增 `tools/ops-check.ps1`（UTF-8 带 BOM，`-WorkFile` 可指定工作文件，解析 `<!-- ops-check:begin/end -->` 表格，命令由嵌套 `powershell.exe -EncodedCommand` 执行，退出 0=PASS、2=SKIP、其它非 0 按第三列 SKIP/否则 FAIL，无失败只输出 `ops-check: PASS n / SKIP m` exit 0，有失败输出 `FAIL [name] 输出` 并 exit 1，缺巡检区/空检查项报错 exit 1）；`package.json` 增 `"version":"1.0.0"` 与 `release`/`ops:check` 脚本，`.gitignore` 追加 `release/`，`README.md` 增「打包与巡检」段落，`WORK.md` 巡检区替换为版本配置一致、构建产物、规格四标题、验证记录红绿、疑似密钥、发布包一致（未生成 SKIP）、未提交改动（无 `.git` SKIP）七项。测试：`tests/release.test.ts` 5 条（C26-1..C26-5），先红为模块缺失 `ERR_MODULE_NOT_FOUND`，实现后 5 pass；另真实运行 `npm.cmd run release -- --no-runtime` 生成 `release/AIspider-1.0.0/`（18 个文件，含 `AIspider.cmd`、`RELEASE_NOTE.md`、`test-report.md`）与 `docs/测试报告.md`；`npm.cmd test` 130 pass、Python `Ran 73 tests OK`、`npm.cmd run build` 退出 0、`npm.cmd run desktop:smoke` PASS 17、`npm.cmd run ops:check` PASS 6 / SKIP 1。先红/修复：首次实现 C26-4 因 `ops-check.ps1` 无 BOM 被 PowerShell 5 按 ANSI 解码中文失败，加 BOM 后通过；真实巡检首跑发现表格命令含 `|` 被截断、嵌套双引号被剥离与测试假密钥 `sk-abcdefghijklmnopqrstuvwx` 误报，分别改为无 `|` 单行命令、`-EncodedCommand` 与登记占位串去噪后通过；真实发布首跑 Python 解析正则漏掉耗时换行而报 `发布检查未通过：Python 单测`，改为 `/Ran (\d+) tests? in [\d.]+s\s+OK/` 后成功。变异：版本正则放宽允许 `1.0` → C26-1 fail（5 tests/4 pass/1 fail）；`if(failed.length) throw` 改为 `if(false && failed.length) throw` → C26-3 fail；`ops-check.ps1` 失败分支 `exit 1` 改为 `exit 0` → C26-4 fail，三项恢复后均 5 pass。回退：删除 `config/release.json`、`tools/release.ts`、`tools/ops-check.ps1`、`tests/release.test.ts`、`release/` 与 `docs/测试报告.md`，移除 `package.json` 的 `version` 与两个脚本、`.gitignore` 的 `release/`、`WORK.md` 巡检区七项、`README.md` 打包与巡检段落及本轮文档记录（无 Git 节点、无 tag）；未改 `src/engine.ts`、`python/login_state.py` 及其测试与调用点，未改采集/流程/模型/任务/编排/登录态业务逻辑，未新增依赖、未写密钥或真实凭据。未验证：完整复制 `.venv` 与 Electron 运行时后的独立机器真实启动、未复制运行时的发布包在另一机器的真实启动、安装包/签名/自动更新/远端发布、第三阶段第25轮第二个真实业务接入。
+
+开发49 T2+M（第三阶段第24轮可视化流程编排）：新增 `src/workflow.ts` 纯引擎导出 `validateWorkflow(input)`、`runWorkflow(steps,adapters,options)` 与 `demoWorkflow()`：固定操作白名单 `read|click|input|wait` 由注入适配器执行，条件运算符 `eq/ne/contains/gt/lt/truthy/exists` 走 `then`/`else`，循环 `times` 1–50 可带 `while` 提前结束，模型步骤仅将 `{{变量}}` 单次替换后交注入适配器并把字符串结果写入 `saveAs`，模型输出绝不作为代码或动作执行；执行前校验空流程/未知类型/缺失或重复 ID/非法操作/无效变量名/非法条件/越界循环/空提示词/嵌套超过 8 等，失败时不调用任何适配器；每步与每轮前检查 `control.checkpoint()`，`maxSteps` 默认 500（1–5000），适配器或检查点报错即停且不重试；错误文案 `固定操作 ${id} 失败：...` / `模型调用 ${id} 失败：...` / `模型返回格式无效`。工作台 `desktop/ui.ts`/`style.css` 在 header 新增「流程编排」/「返回工作台」入口（默认关闭，打开时以 `.workflow` 面板替换 nav+grid），支持示例模板（`demoWorkflow` 6 块：`read-1`、`check-1`→then `model-1`/else `wait-1`、`loop-1`×2→`model-2`）、向根/条件分支/循环体添加四类步骤、上移/下移/删除、字段编辑与离线试运行（本地 stub，不调用真实模型/客服/设备），显示 `完成 · 步骤 6 · 模型调用 3 次 · 不调用真实模型`、变量 `advice = 建议核对单号并回复`、`summary = 已总结` 与日志；`desktop/main.ts` 冒烟新增 `workflow visual editor and offline run`（校验 6 块与四类标签、增删回到 6、离线结果、返回后 `.workflow` 消失且既有选择业务/开始采集恢复）。测试：`tests/workflow.test.ts` 6 条（C25-1..C25-6），定向 6 pass、全量 `npm.cmd test` 125 pass 0 fail、Python `Ran 73 tests OK`、`npm.cmd run build` 退出 0、`npm.cmd run desktop:smoke` 全部 PASS（既有 PASS 保留）。先红：模块不存在 `ERR_MODULE_NOT_FOUND`；冒烟初次因误期望 5 块报 `流程编排检查失败 blocks {"ok":false,"step":"blocks","count":6}`，修正为 6 后通过。变异：条件分支 `ok?step.then:(step.else??[])` 临时改坏为 `await runSteps(step.then)` → `not ok 1 - C25-1`，实际 `['read','model']` 期望 `['read','wait']`，`# tests 6 # pass 5 # fail 1`，exit 1；恢复后 6 pass 0 fail。回退：删除 `src/workflow.ts`、`tests/workflow.test.ts`，移除 `desktop/ui.ts` 工作流状态/渲染/header 按钮与 `desktop/style.css` `.workflow` 样式、`desktop/main.ts` 冒烟新增断言及本轮文档记录（无 Git 节点）；`src/engine.ts`、`python/login_state.py` 及其测试与调用点未改动，未新增依赖、未写密钥/真实凭据。未验证：真实视觉/Dify/DeepSeek 模型 adapter、真实设备动作 adapter、工作台真实流程执行、流程持久化与中途强制中止。
+
+开发48 T2+M（第三阶段第23轮业务插件标准化）：`desktop/apps.ts` 的 `Business` 支持可选 `capture`（气泡/仅正文/排除菜单/过滤推荐/合并多行）、`flow`（目标/单号/确认语句/确认失败提示/本地预演/`run`）与 `clearLogin`，`registry.list()` 剥离绑定/发送/登录清理/模拟创建/流程执行回调并仅在声明时暴露 `loginReset`；新增 `runBusinessFlow(driver,id,options,catalog)` 调度插件流程（主进程 `flowStart` 改用该入口）；`desktop/capture.ts` 按 `catalog.get(name).capture` 驱动扫描/OCR 请求、过滤、截断与时间占位、气泡合并，未配置时仅传识别区域；`desktop/main.ts`/`desktop/ui.ts`/`desktop/preload.ts` 流程校验文案、输入项、本地预演与清除登录态按钮均按插件配置/能力开关渲染，`clearLogin` 传业务标识，冒烟新增中通显示清除登录态、记事本与样例业务不显示自动流程/清除登录态断言。测试：新增 `tests/plugin.test.ts` 4 条（C24-1/C24-3/C24-4 及内置插件配置）、定向回归 59 pass、全量 `npm.cmd test` 119 pass、Python `Ran 73 tests OK`、构建退出 0、桌面冒烟全部 PASS。变异：禁用采集 `bubbles` 配置 → C24-3 fail（4 tests/3 pass/1 fail）；`runBusinessFlow` 绕过 `catalog` 写死中通流程 → C24-1 fail（4 tests/3 pass/1 fail），均恢复后 4 pass。回退：移除 `capture/flow/clearLogin` 字段与 `runBusinessFlow`，恢复 `capture.ts` 直接请求与 `main.ts`/`ui.ts`/`preload.ts` 旧的中通判断，删除 `tests/plugin.test.ts` 与冒烟新增断言及本轮文档记录（无 Git 节点）；`src/engine.ts`、`tests/engine.test.ts`、`python/login_state.py`、`tests/test_login_state.py` 未改动。未验证：未接入第二个真实业务窗口/真实流程，未做真实转人工后咨询闭环、真实物理断网端到端，未调用真实模型或发送真实消息。
+
+开发46 T2+M（第二阶段第22轮首读异常收口与历史异常详情冒烟）：`src/targets/zhongtong.ts` 的 `runFlowTarget` 将首次基线读取从 `runFlow` 外移入 `port.history()`，首读页面变化/登录失效等异常由 `runFlow` 统一捕获为 `manual` 并保留 `resume` 的已发送/转人工/模型计数，不发送不重试；`tests/target.test.ts` 新增两条 R22 用例；`desktop/main.ts` 冒烟预置 `smoke-fault-task` 并断言历史详情显示异常类型/建议/结果、隐藏「错误：」行且控件保持 4/5；`desktop/ui.ts` 既有渲染未改（仅变异验证临时改坏后恢复）。先红：旧实现首读直接抛出，两条 R22 用例 `# tests 2 # pass 0 # fail 2`；变异恢复首读外置同样 2 fail，隐藏历史异常行冒烟报 `历史异常详情检查失败 issue`。绿：R22 2 pass、`npm.cmd test` 105 pass、Python `Ran 73 tests OK`、构建退出 0、冒烟全部 PASS（新增 `history fault details`）。回退：恢复 `runFlowTarget` 首读在 `runFlow` 前并删除 R22 两条单测、smoke 预置任务/断言及对应文档记录（无 Git 节点）；`python/login_state.py`、`tests/test_login_state.py` 未改动。未验证：未连接真实客服/模型，真实首次只读异常与完整断网工作台端到端仍待另行授权复验。
+
+开发45 T2+M（第二阶段第21轮异常处理与人工接管）：`src/safety.ts` 新增 `classifyIssue`（页面变化/登录失效/网络异常/识别不确定/人工接管）与 `issueGuide`；`src/flow.ts` 将发送/读取/等待/模型判断抛错统一捕获为 `manual` 结果并带 `issue`/`guide`，保留已发送/计数、不自动重试，日志记 `异常安全暂停（类别）`；`src/taskStore.ts` 记录新增 `issue`/`guide`；`desktop/main.ts` 异步异常归为 `manual`、保留目标页前台并持久化建议（用户停止仍 `stopped`），`preload.ts` 补事件字段，`ui.ts` 实时监控与历史详情展示异常类型和建议、异步异常状态为「待人工接管」。先红：`node --test tests/safety.test.ts tests/flow.test.ts` 缺 `classifyIssue` 导出。绿：定向 19 pass、`npm.cmd test` 103 pass、Python `Ran 73 tests OK`、构建退出 0、冒烟全部 PASS（新增 `abnormal manual takeover ui`，按钮/输入 4/5）。变异：分类固定人工接管单测 17 pass/2 fail；监控标签改成「异常类别」冒烟报 `异常人工接管展示检查失败 text`，恢复后全绿。回退：删除 `classifyIssue`/`issueGuide` 与 `flow.ts` 外层捕获及结果 `issue`/`guide`，恢复任务记录/预载/界面异常字段与监控行，删除新增 3 条单测、冒烟注入断言与文档记录（无 Git 节点）；`python/login_state.py`、`tests/test_login_state.py` 未改动。真实故障注入复验（2026-12-22，断点 resume，不发送、未重试）：页面变化（临时窗口抢占前台→`前台窗口改变，已停止`）、登录失效（真实地址栏 `/login`→`已进入中通登录页`）、等待超时（6000ms 真实 `until` 超时）、模型网络故障（`127.0.0.1:9` 真实 fetch 失败，隔离日志 `error=1`、无假密钥）均安全暂停为 `manual` 并给出对应 `issue`/建议，`sent=2/modelCalls=1/transferAttempts=2` 未变；临时窗关闭、地址栏恢复后重新绑定与只读扫描正常。未验证：历史详情异常行未单独冒烟；模型故障仅独立客户端验证，真实物理断网/代理完整工作台端到端、真实键盘/鼠标守卫、生产 60 秒等待与真实客服侧页面变化未验。用户授权真实验证（单次已用、未重试）：目标「咨询寄件包装要求」、`maxTurns=1`、`timeoutMs=30000`，真实模型输出「人工客服」后实际发送两条 `["人工客服","人工客服"]`，未触发鼠标守卫，达轮次上限返回 `manual`（`issue='人工接管'`、建议「已停止自动发送，请人工核对并接管当前会话」），任务 `task-mxyd9fb5-hr0c`；真实 Dify 调用 `status=ok/durationMs=2975/tokens=1322/cost=0.001322 CNY`，监控 `total=4/ok=4/tokens=5100/cost=0.0051/avgDurationMs=2376`，无敏感原文；测试工作台与临时脚本已清理，专用浏览器保留。未验证：拟咨询文本未发出（模型输出转人工短语），真实转人工后咨询闭环未验。
+
+开发44 T2+M（第二阶段第20轮模型调用监控）：`src/modelLog.ts` 新增 `sanitizeCallText`（密钥、Bearer、凭据字段、订单号/手机号/证件号/单号脱敏，单字段最多 1000 字符）、`estimateCost`（默认 Dify ¥1/百万、DeepSeek ¥2/百万，`DIFY_PRICE_PER_MILLION`/`DEEPSEEK_PRICE_PER_MILLION` 覆盖，非法回落）、`readModelCalls`（缺文件空、坏行跳过、倒序 `limit` 默认 20 最大 100、旧行补估算费用、读取时再脱敏，汇总次数/成功/拦截/错误/Token/费用/平均耗时）；`writeModelLog` 写入耗时、Token、估算费用与 `CNY`、状态及拦截/错误原因；`src/dify.ts` 的 `failureReason` 分级给出超时/HTTP/非 JSON/网络/配置错误，配置缺失也写入调用日志。工作台 `desktop/preload.ts`/`desktop/main.ts`/`desktop/ui.ts` 新增只读「模型调用监控」区与 `window.desk.modelCalls()`（无新按钮/输入，随启动、测试连接、流程结束刷新），smoke 使用临时模型日志 `%TEMP%\aispider-smoke-model-calls.jsonl` 并预置含敏感文本样本。先红：`tests/model-monitor.test.ts` 缺 `estimateCost` 导出 `# tests 5 # pass 3 # fail 2`；smoke 旧界面缺监控区报 `导航提示或独立检测按钮缺失`。绿：定向 8 pass、`npm.cmd test` 100 pass、Python `Ran 73 tests OK`、`npm.cmd run build` 退出 0、`npm.cmd run desktop:smoke` 全部 PASS（新增 `model call monitor`）。变异：关闭脱敏 3 fail、令 `estimateCost` 返回 0 为 3 fail，恢复后全绿。回退：移除 `sanitizeCallText`/`estimateCost`/`readModelCalls` 与 `writeModelLog` 的脱敏/费用字段，恢复 `src/dify.ts` 的错误分类与配置检查位置，删除 `tests/model-monitor.test.ts`、恢复 `tests/model-log.test.ts` 两处旧期望，移除桌面监控 IPC/刷新/只读区及 smoke 种子/断言，删除对应文档记录（无 Git 节点）；`python/login_state.py`、`tests/test_login_state.py` 未改动。用户授权真实验证（单次已用、未重试）：默认日志基线 `total=2/ok=2/tokens=2408/cost=0.002408`；工作台单次真实链路 `task-mxycrfno-qe31` 用目标「咨询寄件包装要求」、`maxTurns=1`、`timeoutMs=30000`，真实 Dify 调用成功（`durationMs=2484, tokens=1370, cost=0.00137 CNY, status=ok`，输入历史消息中订单号脱敏为 `订单号：[已脱敏]`），监控真实显示 `调用 3 次 · 成功 3 · 拦截 0 · 错误 0`、`Token 3778 · 估算费用 ¥0.0038 · 平均耗时 2176 ms`；但流程在发送前被鼠标守卫拦截报「鼠标已被接管或移动受限，停止操作」，断点 `sent=[]/turns=0/consultationSent=false`，无真实消息发出、未重发。未验证：真实客服消息发送闭环、真实计费账单核对；历史日志原文不重写。
+
+开发43 T2+M（第二阶段第19轮历史任务与断点恢复）：`src/taskStore.ts` 本机 JSON 任务历史（默认 `%LOCALAPPDATA%\AIspider\zhongtong\tasks.json`，`FLOW_TASK_STORE` 覆盖，原子写，最多 20 条，保存倒序去重，坏文件返回空，写失败告警一次不中断，`recoverInterrupted()` 启动时把 running 改 interrupted 并保留阶段步骤）；`src/flow.ts` 新增 `FlowState` 断点快照（已发送、转人工次数/确认/模式、模型调用、分支/咨询/报号标记、轮次）与 `resume`/`onState`，恢复时跳过开场、延续计数、转人工仍最多 3 次；`src/targets/zhongtong.ts` 转发 `resume`/`onState`；工作台 `desktop/main.ts`/`preload.ts`/`ui.ts`/`style.css` 新增「历史任务与断点恢复」区（历史下拉、状态/阶段/步骤/对话/已发送/结果或错误、核对现场复选框、继续上次任务），`flowStart` 校验 `resumeFrom` 仅可继续带断点的异常退出/待接管/停止/异常中断任务且必须 `confirmed===true`，继续时沿用历史配置并写 `resumedFrom`，任务记录随阶段/断点/结果/错误实时持久化，smoke 用临时文件隔离并预置 interrupted 任务。先红：`tests/task-store.test.ts` 缺模块加载失败；smoke 旧界面缺历史区导航断言失败。绿：定向 4 pass、`npm.cmd test` 96 pass、Python `Ran 73 tests OK`、`npm.cmd run build` 退出 0、`npm.cmd run desktop:smoke` 全部 PASS（新增 `task history and resume`）。变异：`resumedWithSent=false` 使断点续跑 2 条失败；删除主进程 `confirmed` 校验使冒烟报 `历史任务与断点恢复检查失败 unconfirmed`，恢复后全绿。回退：删除 `src/taskStore.ts` 与 `tests/task-store.test.ts`，移除 `src/flow.ts` 的 `FlowState`/`resume`/`onState` 及 `flow.ts`、`targets/zhongtong.ts`、`desktop/main.ts`、`preload.ts`、`ui.ts`、`style.css` 的对应改动与文档记录（无 Git 节点）；`python/login_state.py`、`tests/test_login_state.py` 未改动。未验证：未在真实中通页做崩溃→重启→核对→继续的真实会话复验；默认 `tasks.json` 的非 smoke 桌面人工复核未做。
+
+开发42 T2+M（第19轮前专项：真实 TTY 控制键、真实模型调用与页面级转人工信号）：`src/control.ts` 的 `attach()` 启用 `setRawMode?.(true)` 并逐字符处理，修复真实 TTY 单键需回车才生效；`src/targets/zhongtong.ts` 将居中/未知侧的「正在为您转接人工客服…」作为 pending 信号、「客服代表XX接起」等坐席接起提示作为人工信号参与判定，合并坐席卡片「中通XX 在线客服」按装饰跳过；`src/flow.ts` 对 pending 统一继续等待，不调用模型、不重发。先红：`tests/control.test.ts` 新用例 stream `setRawMode` 为 `[]`；`tests/target.test.ts` 与 `tests/flow.test.ts` 新用例 2 fail。绿：`npm.cmd test` 91 pass 0 fail、`npm.cmd run build` 退出 0、Python `Ran 73 tests OK`。真实 A 档：真实可见 TTY 验证脚本 `inTTY=true outTTY=true`，单键 `p/p/s/m` 无需回车即时得到 paused/run/stopped/manual；Electron 解密本地 Dify 密钥真实调用 `checkModel` 与 `conversation()` 均 `ok`，默认 `model-calls.jsonl` 两条 `status=ok` 且无密钥明文（未打印密钥）。B 档最早一次因目标页是已关闭旧会话（评价面板多出输入框）在绑定阶段报 `中通登录或客服状态未知，请检查网络和页面` 退出 1，未发消息且未重试；用户手动回复恢复活动会话并再次授权后，单次执行 `node src/index.ts zhongtong auto --calibrated --send --flow --goal=你好`，真实输出 `已发送：你好`，小通回复后因页面「猜您可能还想了解:/催快递/快递破损」等未识别菜单行 fail-closed 输出 `流程结束：manual · 出现未知或异常发言，停止（转人工请求 0 次，未确认接入，模型调用 0 次）` 退出 1，未发第二条、未触发验证码、未转人工；随后按只读 UIA 采样在 `MENU_LINE` 补 `快递破损/催快递/查快递/猜您可能还想了解:`，新增测试先红后绿，`npm.cmd test` 92 pass。真实 60 秒超时分支未走到，仍只有离线证据；真实会话不再重试。回退：移除 raw mode 与按字符处理、恢复 `STATUS_LINE`/未知行逻辑、删除 `HUMAN_LINE`/`PENDING_LINE` 与 flow pending 提前分支、删除 3 条新增测试与文档记录（无 Git 节点）；`python/login_state.py`、`tests/test_login_state.py` 及调用点未改动。未验证：B 档真实长等待/60 秒超时无真实证据，待用户另行授权。
+
+开发41 T2+M（打开浏览器最大化一次、避免反复最大化与窗口化）：修复专用浏览器启动后未立即最大化、以及中通窗口最小化时先 `window.restore()` 变普通窗口再最大化导致抖动。改动：`python/zt_browser.py` 新增 `maximize_browser(pid)`，在 `launch()` 确认进程后调用一次，窗口已最大化则跳过，否则只 `ShowWindow(SW_MAXIMIZE)` 一次；`python/desktop.py` 中通窗口最小化时未最大化直接 `window.maximize()`，不再先 `restore()`；非中通目标保持原还原逻辑。测试：`tests/test_resume.py` 新增启动最大化一次、已最大化跳过、未最大化只最大化一次、最小化定位不还原 4 条用例；先红 `Ran 53 tests FAILED (failures=1, errors=3)`（缺 `maximize_browser`/`gui` 属性、`restore()` 被调用），实现后 `Ran 53 tests OK`；全量 Python `Ran 73 tests OK`，`npm.cmd test` 88 pass。回退：移除 `maximize_browser` 及 `launch()` 调用、恢复中通窗口 `window.restore()` 分支、删除新增 4 条测试与文档记录（无 Git 节点）；`python/login_state.py`、`tests/test_login_state.py` 未改动。未验证：未启动真实浏览器观感复核（按用户要求停止真实会话）。
+
+开发40 T2+M（真实会话重排与居中菜单兼容修复）：真实 CLI 首轮发送「人工客服」后页面重排/丢掉旧菜单，旧 `agentReply` 因历史对齐失败报「对话已改变，停止」；第二轮页面重置为居中业务菜单，未知行白名单漏掉菜单项报「出现未知或异常发言」。修复：`agentReply` 增加可选 `sentSelf`，历史无法对齐但所有我方行均为本次已发送文本时取最后一条我方行之后的新增行，仍有异常自发话则继续停止；`nextAgent` 传入本次已发送文本；`src/targets/zhongtong.ts` 增加 `MENU_LINE` 放行已知菜单文案（`网点电话` 等）。绿：`node --test tests/target.test.ts` 19 pass 0 fail，`npm.cmd test` 88 pass 0 fail，`npm.cmd run build` 退出 0，`npm.cmd run desktop:smoke` 全部 PASS，Python Ran 69 tests OK；真实 CLI 第三次执行成功走通单进程从零「发送人工客服→转人工→发送咨询→人工回复→done」，`modelCalls=0`；真实工作台一次端到端显示实时监控阶段/步骤/识别区域/对话记录并得到 `done`，期间未再重复发送。变异关闭进度转发后监控用例报「缺少已发送对话记录」1 fail，恢复后 19 pass。回退：移除 `sentSelf` 重排分支与 `MENU_LINE` 放行条件、删除对应两条测试与文档记录（无 Git 节点）；`python/login_state.py`、`tests/test_login_state.py` 未改动。未验证：真实 `--control` 交互终端按键现场复核（自动化终端无稳定 TTY，且按用户要求停止真实会话），仅由控制/流程单测与冒烟覆盖。
+
+开发39 T2+M（第二阶段第18轮实时执行监控）：`src/flow.ts` 的 `onProgress` 推送阶段（主动咨询/等待回复/继续追问/判断结束/人工接管）；`src/targets/zhongtong.ts` 的 `runFlowTarget` 去重推送识别对话行并转发阶段；`desktop/preload.ts`/`desktop/main.ts` 新增 `flow` 进度事件与监控状态；`desktop/ui.ts` 中通页新增“实时执行监控”区，展示当前状态、执行步骤、识别区域（X/Y 范围与策略）与对话记录。绿：`tests/target.test.ts` 新增监控断言通过，`npm.cmd test` 88 pass，`npm.cmd run build` 退出 0，`npm.cmd run desktop:smoke` 全部 PASS，Python 69 OK；真实工作台端到端观察监控阶段与对话记录更新。回退：移除 `onProgress` 进度链路与监控界面、删除对应测试（无 Git 节点，改动在 `src/flow.ts`、`src/targets/zhongtong.ts`、`desktop/preload.ts`、`desktop/main.ts`、`desktop/ui.ts`、`tests/target.test.ts` 与文档记录）；`python/login_state.py` 未改动。
+
+开发38 T2+M（第二阶段第17轮任务配置中心）：中通工作台新增“自动流程”配置（咨询目标、可选快递单号、最大轮次 1–50、回复超时 5–300 秒），识别策略复用既有下拉（自动/UIA/OCR），`flowStart` 主进程校验后传入 `runFlowTarget`；界面显示运行日志与流程结果、转人工/模型调用次数/已发送消息，支持暂停/继续、停止、人工接管。绿：`npm.cmd test` 86 pass 0 fail、`npm.cmd run build` 退出 0、`npm.cmd run desktop:smoke` 全部 PASS（含 `flow config validation`）、Python 69 OK；变异固定识别策略为 auto 后新用例 `5 !== 0` 失败，恢复后 17 pass。回退：移除工作台侧配置块、状态与通道（改动在 `desktop/main.ts`、`desktop/preload.ts`、`desktop/ui.ts`、`desktop/style.css`、`src/targets/zhongtong.ts`、`tests/target.test.ts` 与轮次记录；无 Git 节点）。
+
+开发37 T2+M（工作台集成自动流程）：从 `src/targets/zhongtong.ts` 抽取可复用 `runFlowTarget`（目标/订单/识别策略/最大轮次/回复超时/控制），原 `runBusiness` 保留日志与人工接管抛错语义；`desktop/main.ts` 新增 `flowStart`/`flowControl`，复用 `createControl`、目标绑定与 `conversation`，Dify 密钥仅主进程读取，事件经 `flow` 推送；`desktop/preload.ts`、`desktop/ui.ts` 增流程控制与结果；`desktop/apps.ts` 中通声明 `flow:true`，`desktop/modelKeys.ts` 提供主进程密钥读取。绿：全量 Node 86、Python 69、构建与桌面冒烟全部通过。回退：恢复 `runBusiness` 内联流程并移除桌面 flow 状态、IPC 与界面（改动在 `src/targets/zhongtong.ts`、`desktop/main.ts`、`desktop/preload.ts`、`desktop/ui.ts`、`desktop/apps.ts`、`desktop/modelKeys.ts`、`desktop/style.css`、`tests/target.test.ts` 与轮次记录；无 Git 节点）；`python/login_state.py` 未改动。
+
+开发36 T2+M（第二阶段前收尾：确定性优先、拦截兜底与转人工/咨询链路加固）：新增 `src/flow.ts` 真实命令行 `--flow` 流程（目标/订单/控制键/暂停停止人工接管），`src/safety.ts` 规则开场与输入/输出拦截、转人工重试与分类，`src/targets/zhongtong.ts` 真实页快速回复/时间戳/居中状态行/虚拟裁行/整页重置/多气泡兼容及发送回读；`tests/flow.test.ts`、`tests/control.test.ts`、`tests/safety.test.ts`、`tests/target.test.ts` 覆盖。绿：`npm.cmd test` 85 pass 0 fail、`npm.cmd run build` 退出 0、`.\.venv\Scripts\python -B -m unittest discover -s tests` Ran 69 tests OK；三项变异（关转人工重试/关输出拦截/关规则开场）分别 3/1/1 fail，恢复后 flow 10 pass。真实第16轮复验：13:07 真实流程发「人工客服」后真人客服代表接入，旧解析器因居中状态行停止；补白名单与历史人工识别后，13:11 真实流程不重复发「人工客服」，发送「你好，我想查询网点的联系电话」，收到人工回复「哪个网点」，`done`，模型调用 0 次。回退：本轮改动在 `src/safety.ts`、`src/flow.ts`、`src/targets/zhongtong.ts`、`tests/flow.test.ts`、`tests/control.test.ts`、`tests/safety.test.ts`、`tests/target.test.ts` 与文档记录（无 Git 节点）；`python/login_state.py` 未改动。
+
+开发35 T2+M（一期第16轮端到端真实验收，部分通过）：经用户授权，在真实中通客服页由人工监督完成一次“查询网点电话”咨询。真实 Dify 两次均返回“人工客服”，未适用；停止自动发送并人工接管，经真实驱动分步键入、核对草稿、单击发送并回读，最终机器人给出“查询网点号码可点击下方蓝色按钮入口输入您需要查询地区的详细地址进行查询哦~”及“【查询网点入口】”，任务完成即停止，未点击外部链接、未提交虚构单号/隐私/投诉、未重发。真实过程使用 `%TEMP%` 临时监督脚本串联真实驱动与 Dify，未改工作区代码；真实命令行 `run auto` 仍缺主动开场/完整上下文/内置暂停停止接管，自动闭环未通过。回退：仅更新文档（无 Git 节点）。
+
+开发34 T2+M（一期第15轮输入与发送校验）：`python/desktop.py` 的 `type` 在点击聚焦后、实际键入前二次校验唯一空输入框与焦点，异常抛“输入前页面或输入框已改变，未输入”；`src/targets/zhongtong.ts` 发送后回读要求对话在点击前末尾恰好新增一条我方消息且文本一致，否则超时停止不重发；新增 `tests/test_resume.py Resume.test_type_precheck` 与 `tests/target.test.ts` 严格回读用例。回退：移除 `type` 中新增的二次校验与严格回读条件，恢复宽松回读及删除两条新用例（无 Git 节点，改动仅在 `python/desktop.py`、`src/targets/zhongtong.ts`、`tests/test_resume.py`、`tests/target.test.ts` 和轮次记录）。
+- 方案与任务卡：沿用现有驱动/目标结构，不新增依赖、接口或界面；卡1 输入前页面与输入框二次校验，断言（先红）：`.\.venv\Scripts\python -B tests\test_resume.py Resume.test_type_precheck`，期望旧实现抛“输入回读不一致，未发送”而测试失败；卡2 发送后严格回读不重发，断言（先红）：`node --test tests/target.test.ts`，期望旧实现把重复我方回显当成功并继续下一轮而测试失败。
+- 绿：`tests/test_resume.py` 49 OK、`tests/test_login_state.py` 17 OK、`tests/test_motion.py` 3 OK、`npm.cmd test` 64 pass、`npm.cmd run build` 退出 0；两处变异恢复旧逻辑后新断言均报红，恢复后全绿。`python/login_state.py` 未改动，未发送真实客服消息。
+
+开发33 T2+M（中通自动最大化）：`python/desktop.py` 新增 `is_maximized`/`maximize_window`；`focus` 将中通窗口置前后未最大化则最大化，`bind` 非 pinned 绑定前同样检查并等待最大化稳定后再记录窗口矩形，失败停止；`tests/test_resume.py` 新增 4 条断言。回退：移除两处 `maximize_window` 调用及对应测试（无 Git 节点，改动仅在 `python/desktop.py`、`tests/test_resume.py` 和记录）。
+
+开发33 T2+M（中通自动最大化）：`python/desktop.py` 新增 `is_maximized`/`maximize_window`；`focus` 将中通窗口置前后未最大化则最大化，`bind` 非 pinned 绑定前同样检查并等待最大化稳定后再记录窗口矩形，失败停止；`tests/test_resume.py` 新增 4 条断言。回退：移除两处 `maximize_window` 调用及对应测试（无 Git 节点，改动仅在 `python/desktop.py`、`tests/test_resume.py` 和记录）。
+- 先红：`.\.venv\Scripts\python -B tests\test_resume.py Resume.test_focus_maximizes_window Resume.test_bind_maximizes_window Resume.test_bind_skips_maximize_when_maximized Resume.test_bind_fails_when_not_maximized`，3 fail（maximize 未调用、ShowWindow 未调用、未抛最大化错误）。
+- 绿：同命令 4 OK；全量 `tests/test_resume.py` 48 OK、`tests/test_login_state.py` 17 OK、`tests/test_motion.py` 3 OK；`npm.cmd test` 63 pass；`npm.cmd run build` 退出 0。
+- 变异：令 `maximize_window` 直接返回，4 条中 3 fail；恢复后 48 OK。`python/login_state.py` 未改动。
+
+开发32 T2+M（一期第14轮）：`src/loop.ts` 快照增加阶段字段并按轮次/出口转移；新增 `tests/state-machine.test.ts` 覆盖 S1–S6，不改既有状态文案、yield 顺序与发送规则。回退：移除 `phase` 字段与测试文件，恢复 `src/loop.ts` 开发31版本（无 Git 节点，改动仅在 `src/loop.ts` 与新增测试）。
+
+开发32 T2+M（一期第14轮）：`src/loop.ts` 快照增加阶段字段并按轮次/出口转移；新增 `tests/state-machine.test.ts` 覆盖 S1–S6，不改既有状态文案、yield 顺序与发送规则。回退：移除 `phase` 字段与测试文件，恢复 `src/loop.ts` 开发31版本（无 Git 节点，改动仅在 `src/loop.ts` 与新增测试）。
+- S1–S6 断言（先红）：`node --test tests/state-machine.test.ts`，6 fail（快照无 `phase`，期望主动咨询等）；实现后 6 pass 0 fail，`npm.cmd test` 63 pass 0 fail。
+- 变异验证：后续阶段写死主动咨询 → 4 pass 2 fail；报号停止条件反转 → 5 pass 1 fail；均恢复后 6 pass。构建 `npm.cmd run build` 退出 0；Python 17+44 通过；`python/login_state.py` 未改动。
+
+开发31 T2+M：每次模型调用在本机追加 JSONL（默认 `%LOCALAPPDATA%\AIspider\zhongtong\model-calls.jsonl`，`MODEL_CALL_LOG` 覆盖），记录输入、返回、耗时、用量、状态及原因，不写密钥与 Bearer，写失败告警一次且不中断；`kefuInput` 拆至 `src/kefu.ts` 避免渲染层打入 Node 模块。回退：移除 `src/modelLog.ts` 接入并恢复 `src/dify.ts` 原错误处理。
+- A31/B31/C31 记录断言（先红）：`node --test tests/model-log.test.ts`，缺 `src/modelLog.ts` 加载失败；实现后 4 pass 0 fail，变异令写入直接返回时 1 pass 3 fail。
+- 联调断言：真实 Dify 固定样本与合成 `kefuinput` 均成功并写记录；无效密钥记 `HTTP 401`；不发送真实客服消息；`python/login_state.py` 未改动。
+
+
+开发30 T2+M：专用浏览器增加随机调试端口（仅 127.0.0.1），登录态本地快照仅 zto.com，原子写+仅当前用户权限，日志脱敏；先恢复再导航空白页到 myExpress；工作台“清除登录态”入口。回退：删除 login_state.py 相关调用并恢复开发29启动参数。
+- D30 保存断言：`.\.venv\Scripts\python -B tests\test_login_state.py` 仅保存 zto.com cookie（含 expires=-1）、原子写、日志无明文。
+- R30 恢复断言：同命令，只补缺失 cookie、不覆盖已有、页面加载前回填存储。
+- S30 周期保存断言：同命令，登录确认立即存、周期存、停止前再存；失败写日志。
+- Z30 启动链断言：同命令 + `tests/test_resume.py`，先恢复再导航，失败留日志并降级开页。
+
+开发29 T2+M：本机 WMI 创建固定官网进程，返回码与 PID 分开校验；枚举只接纳路径及配置均匹配的主进程。单工作台，无新存储和权限提升，失败停止，回退开发28。范围：浏览器启动模块、恢复测试、现有记录。
+- E29 断言（先红）：`.\.venv\Scripts\python -B tests/test_resume.py` 混合枚举误报权限。
+- A29 断言（先红）：同命令，缺少 WMI 创建入口。
+- A29 失败分支断言（先红）：同命令，创建失败未返回原因。
+
+开发28 T2+M：单工作台，浏览器独立启动，认证由浏览器管理；每次等待按阶段保存窗口身份与位置，仅内存，失败人工重启流程，无数据库改动。回退恢复开发27代码。
+- W28 断言（先红）：`.\.venv\Scripts\python -B tests/test_resume.py` 启动缺少独立标记。
+- G28 断言（先红）：同上，重新绑定接受其他窗口。
+- G28 标题重验断言（先红）：`node --test tests/target.test.ts` 标题变化直接退出。
+
+开发27 T2+M：单工作台沿用专用配置，固定个人入口；登录模块只落本地状态、时间和来源，旧值不参与决策。绑定失败返回需本人登录或未知，工作台限时等待，独立复验停止。无数据库变更。回退恢复开发26代码，不改浏览器数据。
+- L03/L07 固定启动。断言（先红）：`.\.venv\Scripts\python -B tests/test_resume.py`，启动仍读取定位。
+- L01/L02/L04/L05/L06 实时门禁。断言（先红）：同上，未登录仍可绑定。
+- L08 自动续跑。断言（先红）：`node --test tests/target.test.ts`，本人登录提示中断流程。
+
+D26 入口父控件支持 Invoke 时优先原生触发。断言（先红）：恢复测试 test_entry_invoke 不应移动鼠标。
+
+## 开发26：专用配置仍由浏览器保管；快照只记固定入口代号，旧成功记录按同一入口恢复。仅改桌面驱动、启动器、恢复测试和记录。回退取消入口选择，保留原配置。
+断言（先红）：`.\.venv\Scripts\python -B tests/test_resume.py`，A26 新快照缺入口；B26 旧快照仍开首页；C26 新快照仍开首页。无历史沿用首页，不从文件执行任意地址。
+
+## 开发25：单任务，专用官网入口复用原定位、绑定和点击校验
+限 python/desktop.py、tests/test_resume.py 和轮次记录。无权限或存储变更，回退恢复仅首页。
+- A25 当前个人页。断言（先红）：`.\.venv\Scripts\python -B tests/test_resume.py` 预期未命中。
+- B25 后台个人页。断言（先红）：同命令预期未选中。
+- C25 同域换页保护。断言（先红）：同命令预期未阻断。
+
+后续：双方增量、OCR、调用记录与真实闭环。
+
+## 开发第24轮 · 一期第12轮（T2 + M）
+
+限 python/zt_browser.py、desktop.py、中通入口文案、恢复测试与轮次记录。单用户，沿用现有 focus/bind/open 请求，按本机可执行文件、Windows 会话、专用配置实参识别主进程。启动互斥，身份不明停止。原生持久化与本地非凭据定位快照分离，无数据库、外发或新增依赖。回滚恢复旧驱动及入口后重建，保留独立目录不迁移。
+- A24 身份隔离。断言（先红）：`.\.venv\Scripts\python -B tests/test_resume.py` 日常窗口错误命中。
+- B24 单次启动。断言（先红）：同命令预期缺少专用启动模块；已有进程不得再次启动。
+- C24 环境恢复。断言（先红）：同命令预期缺少核验时间；验证重启选择原配置。
+
+## 开发第23轮 · 一期补验（T2 + M）
+
+单用户只读，沿用方向与新增标记，可靠气泡才初始化内存基线；驱动对明确的中通登录跳转报错，不放宽域名限制。范围 desktop/capture.ts、python/desktop.py、相关测试及轮次记录。无新存储或权限。回退恢复上版基线与域名提示后重建。
+- A 方向冲突。断言（先红）：`node --test tests/workbench.test.ts` 预期误标客服。
+- B 首次基线。断言（先红）：同命令预期旧消息被提示新增。
+- C 登录跳转。断言（先红）：`.\.venv\Scripts\python -B tests/test_resume.py` 预期缺少本人登录提示。
+- D 停止验收。断言（先红）：`node --test tests/loop.test.ts` 以取消后仍继续的变异检查误提交。
+
+- E 前台确认。断言（先红）：`.\.venv\Scripts\python -B tests/test_resume.py` 预期非前台仍报成功，未拦截选页。只在恢复后短暂复核，超时即停。
+
+## 三期原规划（用户确认）
+
+规划轮次是验收项编号，实际开发轮次是工作记录，两者不一一对应。后续记录同时注明规划项，不按开发轮次推断阶段。
+
+### 第一阶段：中通客服业务跑通
+
+| 轮次 | 任务 | 验收标准 |
+|---|---|---|
+| 第9轮 | 真实聊天气泡识别 | 区分我方、客服、系统提示、推荐菜单，同文不误判 |
+| 第10轮 | 消息增量识别与去重 | 只处理新消息，重复采集不重复回复，不遗漏同文新消息 |
+| 第11轮 | 本地视觉识别兜底 | 控件识别失败时自动切换本地 OCR，无法确认时转人工 |
+| 第12轮 | 登录态与快照恢复验收 | 重启工作台、切换标签、最小化后能够恢复，登录过期提示本人处理 |
+| 第13轮 | Dify 工作流真实联调 | 验证输入输出、上下文、异常拦截、超时和调用记录 |
+| 第14轮 | 对话状态机 | 主动咨询、等待回复、理解回复、继续追问、判断结束 |
+| 第15轮 | 输入与发送校验 | 输入前检查页面，发送前核对草稿，发送后确认回读，失败不重复发送 |
+| 第16轮 | 端到端真实验收 | 经授权后完成一次完整咨询任务，全程可暂停、停止和人工接管 |
+
+### 第二阶段：工作台产品化
+
+| 轮次 | 任务 | 验收标准 |
+|---|---|---|
+| 第17轮 | 任务配置中心 | 界面配置咨询目标、识别策略、最大轮次及超时 |
+| 第18轮 | 实时执行监控 | 展示执行步骤、识别区域、对话记录、当前状态 |
+| 第19轮 | 历史任务与断点恢复 | 异常退出后可查看历史进度，核对现场后继续 |
+| 第20轮 | 模型调用监控 | 记录耗时、Token、费用、错误原因及脱敏调用信息 |
+| 第21轮 | 异常处理与人工接管 | 页面变化、网络异常、登录失效、识别不确定时安全暂停 |
+
+### 第三阶段：通用 AI 爬虫平台
+
+| 轮次 | 任务 | 验收标准 |
+|---|---|---|
+| 第22轮 | 通用执行引擎 | 将窗口定位、识别、点击、输入、等待、校验独立复用 |
+| 第23轮 | 业务插件标准化 | 新增业务只需注册自身配置与流程，不修改底层引擎 |
+| 第24轮 | 可视化流程编排 | 在工作台组合固定操作、条件判断、循环及模型调用 |
+| 第25轮 | 第二个真实业务接入 | 用另一款软件或网站验证通用性 |
+| 第26轮 | 打包交付 | 独立启动、配置管理、自动巡检、测试报告及版本发布 |
+
+### 始终遵守的技术原则
+
+- 能用程序解决的，不调用大模型。
+- 优先控件识别，其次本地视觉，最后才是经授权的远程视觉。
+- 大模型负责理解和决策建议，不直接掌握操作权限。
+- 优先复用已有窗口和浏览器原生登录环境。
+- 每一步操作必须有结果校验，不能只执行不确认。
+- 每轮按规格、方案、任务、先红后绿、变异测试、自检、收尾执行。
+
+当前建议集中完成第9～16轮，不急着扩展平台功能。先证明一个真实业务能够稳定完成，再抽象通用能力，避免做出一个功能很多但实际任务跑不通的工作台。
+
+## 历史进度与复验边界
+
+第22轮独立复验仅查客服两次，不启用主动启动、不用命令行进入客服做复验。第20轮现场连续复用同一窗口和标签通过，3 条未知行均为 DD月DD日DD:DD。真实一轮查件已验证双方方向、客服新增和索单，按授权停止；Dify 报号即停仅通过临时本地回放。真实外发仍未接入四段输入；不投诉、不向真实客服提交虚构单号。第 12 轮隔离完整工作台重启后从后台恢复成功，未验证登录过期或浏览器重启。
+
+历史待办：实测中通单次结束自动回台、连续采集中途不切回（S2 窗口冒烟已过）；已验证双启动只保留原窗口；用 `npm.cmd run desktop:models` 验证换密钥确认重启， 复测 Dify 连接成功与内容拦截分别显示、密钥保存（本地 22/22、构建通过），确认成功后重启工作台自动读取项目下 .local-keys/ 的 Windows 用户密文，再用授权样本实测中通复用、官网跳转、登录与暂停恢复。未验证消息方向前禁止发送。第1轮 T2 + M：14/14、构建、隐藏窗口通过，未做发布验收。
+
+> 用法：新建项目时把它复制进去，把下面的【】填掉再开工。
+> 通用流程在全局规则里，这份只写"这个项目的具体情况"，不要把全局规则抄进来。
+> 顶部那行 `下一步：` 每次收尾必须更新——停几天回来先看它，不翻日志找线索。
+
+## 第 22 轮方案与任务（T2 + M）
+
+单任务，主进程启动显式传入开页策略，独立 reader 仅复用；限主进程、注册、采集、中通入口、工作台测试及记录。无存储、模型或远端操作变化。回退恢复旧调用并停用独立复验。
+- V1 未定位禁止新开。断言（先红）：`node --test tests/workbench.test.ts` 应意外查找官网。
+- V2 复查命中。断言（先红）：同命令应误走官网。
+- V3 手动启动。断言（先红）：沿用原工作台无客服测试作正向对照，禁用开页后应失败。
+
+## 第 21 轮方案与任务（T2 + M）
+
+仅中通工作台采集、驱动、对应测试与记录。单帧可选布尔 dialogueOnly，控件按父级消息容器、图片按框中心过滤，菜单优先排除；无存储变更，异常沿用停止。回退撤销请求参数并重建。
+- U1 控件分类。断言（先红）：`.\.venv\Scripts\python -B tests/test_resume.py Resume.test_dialogue` 预期时间混入。
+- U2 图片分类。断言（先红）：同命令改为 Resume.test_dialogue_ocr，预期边角文字混入。
+- U3 业务隔离。断言（先红）：`node --test tests/workbench.test.ts` 预期缺少过滤请求。
+
+## 第 20 轮方案与任务（T2 + M）
+
+仅桌面驱动、中通入口、对应测试与记录。单任务，旧快照核验为首页后继续检查其他客服候选；准备打开时复查一次，沿用原布尔定位协议，异常停止。无权限、存储变更。回退恢复原定位顺序并重建。
+- W1 旧页退回首页。断言（先红）：`.\.venv\Scripts\python -B tests/test_resume.py Resume.test_other_chat` 预期 False is not true。
+- W2 多候选停止。断言（先红）：同命令改为 Resume.test_other_ambiguous，预期 ValueError not raised。
+- W3 开页前复查。断言（先红）：`node --test tests/target.test.ts` 预期意外执行 open。
+
+## 第 11 轮方案与任务（T2 + M）
+
+单窗口只读；python/desktop.py 按容器边界返回可选 clipped 布尔值，src/targets.ts、desktop/capture.ts 识别不完整帧后整帧降级，避免混合拼接。仅对应测试及轮次记录，无存储变更。回退到上轮构建。
+- K1 跨界保护。断言（先红）：`.\.venv\Scripts\python -B tests/test_resume.py` 预期缺少截断标记；`node --test tests/workbench.test.ts` 预期未降级。
+- K2 时间占位。断言（先红）：同命令预期未调用图片识别、按钮回灌。
+- K3 空结果。断言（先红）：同 Node 命令预期缺少人工提示。
+
+## 第 10 轮方案与任务（T2 + M）
+
+仅 python/desktop.py、src/targets.ts、desktop/capture.ts、desktop/ui.ts、对应测试与轮次记录。只读 scan 按需返回方向提示与可选容器编号，单任务内存按编号合并并比对相邻帧。编号不稳定时仅供核对，回滚恢复普通 scan 并重建。无库表或授权变更。
+- J1 现场方向。断言（先红）：`.\.venv\Scripts\python -B tests/test_resume.py` 预期缺少气泡识别。
+- J2 卡片聚合。断言（先红）：`node --test tests/workbench.test.ts` 预期多行未合并。
+- J3 增量提示。断言（先红）：同命令预期缺少新增标记。
+
+## 第 9 轮方案与任务（T2 + M）
+
+仅 python/desktop.py、desktop/capture.ts、对应测试及轮次记录。单窗口本地 OCR 增加可选布尔 excludeSuggestions，按已核验容器与识别框中心过滤，缓存仍存原始结果；缺证据保留人工候选。回退移除请求参数，无数据库变化。
+- I1 容器内外同文。断言（先红）：`.\.venv\Scripts\python tests/test_resume.py` 预期多返回菜单行。
+- I2 无定位证据。断言（先红）：同命令检查无菜单时保留原行，作为 I1 反例。
+- I3 业务隔离。断言（先红）：`node --test tests/workbench.test.ts` 预期中通未声明过滤。
+
+## 第 8 轮方案与任务（T2 + M）
+
+仅 python/desktop.py、tests/test_resume.py 与轮次记录。单窗口同步绑定，空列表才在原窗口间隔 100ms 复查两次，仍走原校验；无新接口、数据或权限。回滚恢复单次查询。
+- H1 暂缺恢复。断言（先红）：`.\.venv\Scripts\python tests/test_resume.py` 预期未能确认浏览器地址栏。
+- H2 持续缺失。断言（先红）：同命令预期查询次数 1 != 3。
+- H3 前台改变。断言（先红）：同命令预期未识别前台变化；错域、多候选、拒绝读取作基线回归。
+
+## 第 7 轮方案与任务（T2 + M）
+
+仅 python/desktop.py、desktop/capture.ts、desktop/apps.ts、src/targets.ts、对应测试与轮次记录。单用户单帧，控件读取只附可选布尔值 suggestion；先判定原始文字是否为空，再排除菜单并记录数量。无写库或外发；结构变化退回人工。回滚恢复原采集逻辑并重建。
+
+- G1 双层菜单匹配。断言（先红）：`.\.venv\Scripts\python tests/test_resume.py` 预期缺少结构判断。
+- G2 同文保留。断言（先红）：`node --test tests/workbench.test.ts` 预期候选多一条。
+- G3 仅菜单。断言（先红）：`node --test tests/workbench.test.ts` 预期未提示排除数。
+
+## 第 18 轮方案与任务（T2 + M）
+
+仅中通当前帧人工核对结果 → 复用四段组装 → 本地折叠展示。单窗口，无网络、存储或发送权限变更。限 desktop/review.ts、ui.ts、tests/workbench.test.ts 和记录。回退移除展示并重建。
+- P18 断言（先红）：`node --test tests/workbench.test.ts` 应缺少本地预演函数。
+
+## 第 17 轮方案与任务（T2 + M）
+
+仅修改桌面驱动与恢复测试、入口测试及记录。保留原等待期限，到期确认快照落在官网根路径才返回未命中，沿用既有首页定位和入口点击。单任务，无新增存储或授权，回退恢复原驱动。
+- R17 断言（先红）：`.\.venv\Scripts\python tests/test_resume.py` 预期首页被错误拦截；`node --test tests/target.test.ts` 验证复用首页、只点击一次。
+
+## 第 16 轮方案与任务（T2 + M）
+
+对照旧版，工作流字符串按目标、单号、最近客服、最近 12 条构造。仅单窗口内存，使用离线固定数字，禁止外发；循环在回读后终止，不重试。限工作流组装、离线循环、场景注册、测试和记录。回退停用新场景。
+- Q1 输入契约。断言（先红）：`node --test tests/loop.test.ts` 缺少组装函数。
+- Q2 报号即停。断言（先红）：同命令预期多一次生成。
+
+## 第 14–15 轮方案与任务（T2 + M）
+
+单用户，现有离线循环按模拟客服事件和我方记录推进，固定虚构单号；共享回复校验拦截控制串。命令行点击请求附预期正文字符串，驱动重查唯一输入框，不符抛错并保留草稿。无持久化和权限变化；异常停机不重试，回退恢复原版并停用自动发送。限循环、模拟、注册、回复校验、中通目标、桌面驱动与对应测试及记录。
+- N14 拒收演练。断言（先红）：`node --test tests/loop.test.ts` 应缺少人工客服阶段。
+- N15 控制串。断言（先红）：同上，预计人工标记未被拒绝。
+- N16 点击前复核。断言（先红）：`.\.venv\Scripts\python tests/test_resume.py` 应未阻断已变化草稿。
+
+## 第 6 轮方案与任务（T2 + M）
+
+仅修复桌面回台，使用独立进程窗口验证，失败只提示一次，无存储变更。回滚恢复上版并重建。
+- F1 跨进程回台。断言（先红）：`npm.cmd run desktop:smoke -- --user-data-dir="$env:TEMP\aispider-focus"`，期望前台验证失败。
+
+## 第 5 轮方案与任务（T2 + M）
+
+中通桌面驱动沿用系统默认浏览器的原生用户配置，已有页面优先；按窗口、进程和标签标识恢复，再核验地址。当前用户本地目录只存最近一个定位快照，原子替换；无数据库。恢复不确定停止，不反复开窗。回滚恢复旧版驱动，不影响浏览器。
+
+- E1 标签复用。断言（先红）：`.\.venv\Scripts\python tests/test_resume.py` 应报后台标签未恢复。
+- E2 错页阻断。断言（先红）：同命令应报未阻止错页。
+- E3 快照恢复。断言（先红）：同命令应报缺少快照。
+
+## 第 4 轮方案与任务（T2 + M）
+
+仅桌面采集、模拟循环、界面桥接及测试记录。单窗口一个内存迭代器；每次请求只推进一步，返回快照与调用数，重复启动拒绝，停止释放。无数据库、外发或真实写入。现场找不到唯一窗口则停止取证，不按横坐标认证。回退：停任务、恢复上版并重建。
+
+- D1 人工核对同文行。断言（先红）：`node --test tests/workbench.test.ts`，预期缺少候选位置。
+- D2 暂停继续。断言（先红）：桌面冒烟，预期暂停不可用。
+- D3 提交前复核。断言（先红）：`node --test tests/loop.test.ts`，预期缺少草稿检查点。
+
+## 第 3 轮方案与任务（T2 + M）
+
+主进程静态注册可信业务，向界面仅返回可序列化展示信息；只接受登记的字符串标识和识别方式。只读采集共用调度、结果展示，不动态加载外部脚本。单窗口单任务，无持久化。仅调整桌面注册、采集、桥接、界面和测试记录。失败可退回原内置业务版本。
+
+- C1 注册第三个只读样例。断言（先红）：`node --test tests/workbench.test.ts`，预期缺少注册接口。
+- C2 隔离切换。断言（先红）：同上，预期未知标识被拒绝；桌面冒烟期望缺少业务选择器。
+- C3 保留原有能力。断言（先红）：桌面冒烟期望切换后仍有旧日志或缺少新入口。
+
+## 第 2 轮方案与任务（T2 + M）
+
+单窗口单任务，渲染进程内存模拟，不接 IPC 设备、网络或数据库。通用循环消费两路有序快照（区域、唯一编号、方向、文本），中通脚本模拟工作流 inputs.kefuinput → data.outputs.output，错误停机，重新启动清空。仅变更模拟模块、回复校验复用、工作台入口/冒烟、对应测试和轮次记录。回退用原只读入口。
+
+- B1 新消息追加。断言（先红）：`node --test tests/loop.test.ts`，预期缺少循环模块；验证同文异区与上下文。
+- B2 识别降级。断言（先红）：`node --test tests/loop.test.ts`，预期缺少循环模块；验证视觉与人工分支。
+- B3 提交核对。断言（先红）：`node --test tests/loop.test.ts`，预期缺少循环模块；验证异常不重发。
+
+## 一、项目是什么
+
+Windows 桌面自动化引擎 ｜ Node.js ≥22.18 原生 TypeScript + Python 3.12，UIA 优先、MSS + RapidOCR 兜底。添加 src/targets/<名称>.ts 导出 run(driver, mode, flags)，按名称动态加载。
+
+## 二、怎么跑、怎么测
+
+- 安装：`python -m venv .venv`，再执行 `.\.venv\Scripts\python -m pip install -r requirements.txt`
+- 启动：`npm start -- zhongtong read` 或 `npm start -- notepad read`，5 秒内将目标切至前台。登录由本人完成。中通官网首页用 `enter` 进入客服，`probe` 仅打印控件属性和文本长度。read 输出可见文字，注意终端隐私。
+- 自动模式：仅在确认区域与发送方向后运行 `npm start -- zhongtong auto --calibrated --send`；新消息文本会发送至 DIFY_BASE_URL（DIFY_API_KEY，DIFY_APP_TYPE 默认 chat），最多 5 轮，切窗中止。额外传 --vision 才允许将未识别的聊天区域截图发到 VISION_BASE_URL（含 /v1，VISION_API_KEY，v4.1-flash，需支持图片），涉及隐私勿开启。
+- 跑全部测试：`npm test`，再运行 `.\.venv\Scripts\python tests\desktop.py`（会占用前台测试窗口）。
+- 2026-12-20：Node 6/6；独立 Windows 窗口 UIA、键鼠中文回读、MSS + OCR 均 PASS；真实中通、远程模型未验。见过启动时参数属性语法失败，已改为原生可运行语法；未做变异测试。
+- 只跑单个测试：`【命令】`
+- 类型检查 / 代码风格检查：`【命令】`
+
+## 三、这个项目要做到什么程度（定级）
+
+T2 + M，正经模式，SDD + TDD。固定流程禁止调用大模型：定位、导航、权限、去重、停止和验收均由程序决定。仅语义理解或开放式草拟允许显式调用，模型不能授权操作。无密钥可采集。工作台单用户单任务，允许打开官方入口和本地读取；登录仅本人，禁止工作台发送和上传采集数据。独立模型测试仅允许固定样本，需手动确认。无数据库变更。
+
+## 四、不许动的文件和目录
+
+【例如：数据库迁移目录、线上配置、鉴权中间件、公共组件、别人的模块】
+
+## 五、数字（先估，跑起来再改）
+
+- 预计同时使用人数 / 峰值怎么算的：【】
+- 单次请求允许的耗时上限：【】
+- 每月接口费用预算：【】
+- 每条回复的长度上限：【】
+
+## 六、本项目的自动检查
+
+前三条靠工具或 CI，第四条靠巡检脚本（T0 不建）。
+
+- 密钥拦截：【哪条命令 / 哪个 CI；例如 pre-commit 里跑 gitleaks】
+- 检查全绿：【类型检查、风格、测试的具体命令】
+- 新增代码带测试：【怎么扫 diff、白名单写哪（迁移/配置/纯 DTO）】
+- 测试约定：【测试放哪个目录、叫什么名；没写就默认同目录同名 + `.test`】
+- 越界提示：【怎么判定"任务单没声明的文件"】
+- 有数据库 → 迁移文件：【怎么查】
+- 有登录 → 权限校验：【怎么查】
+
+## 七、巡检检查项（T0 不填；ops-check 只读这一段）
+
+改检查项只改这张表，不用改脚本。`服务没启动时` 一列决定它算 `SKIP` 还是 `FAIL`。
+
+<!-- ops-check:begin -->
+| 检查项 | 怎么查 | 服务没启动时 |
+| --- | --- | --- |
+| 版本配置一致 | `$c=ConvertFrom-Json (Get-Content -Raw -Encoding UTF8 config/release.json); $p=ConvertFrom-Json (Get-Content -Raw -Encoding UTF8 package.json); if($c.version -eq $p.version){exit 0}else{exit 1}` | FAIL |
+| 构建产物 | `if((Test-Path dist/main.mjs) -and (Test-Path dist/preload.cjs) -and (Test-Path dist/ui.js)){exit 0}else{exit 1}` | FAIL |
+| 规格四标题 | `$t=Get-Content -Raw -Encoding UTF8 spec.md; $i=$t.IndexOf("# AIspider",10); if($i -gt 0){$t=$t.Substring(0,$i)}; if(($t -match '## 范围') -and ($t -match '## 不做') -and ($t -match '## 验收') -and ($t -match '## 欠债')){exit 0}else{exit 1}` | FAIL |
+| 验证记录红绿 | `$t=Get-Content -Raw -Encoding UTF8 验证记录.md; if(($t -match '先红') -and ($t -match '变异') -and ($t -match 'pass')){exit 0}else{exit 1}` | FAIL |
+| 疑似密钥 | `$files=@(); foreach($p in @('src','desktop','python','tests','tools','config','docs')){ if(Test-Path $p){ $files+=Get-ChildItem -Path $p -Recurse -File } }; foreach($p in @('README.md','WORK.md','spec.md','验证记录.md','problem.md')){ if(Test-Path $p){ $files+=Get-Item $p } }; $hit=$false; foreach($f in $files){ if(($f.FullName -match '\\node_modules\\') -or ($f.FullName -match '\\.venv\\') -or ($f.FullName -match '\\release\\')){continue}; $txt=Get-Content -Raw -Encoding UTF8 $f.FullName -ErrorAction SilentlyContinue; $txt=$txt.Replace('sk-abcdefghijklmnopqrstuvwx',''); if(($txt -match 'sk-[A-Za-z0-9]{20,}') -or ($txt -match 'app-[A-Za-z0-9]{20,}')){ $hit=$true } }; if($hit){exit 1}else{exit 0}` | FAIL |
+| 发布包一致 | `$c=ConvertFrom-Json (Get-Content -Raw -Encoding UTF8 config/release.json); $d=Join-Path 'release' ($c.artifact.Replace('{version}',$c.version)); if(Test-Path (Join-Path $d 'config/release.json')){ $r=ConvertFrom-Json (Get-Content -Raw -Encoding UTF8 (Join-Path $d 'config/release.json')); if($r.version -eq $c.version -and (Test-Path (Join-Path $d 'AIspider.cmd'))){exit 0}else{exit 1} }else{exit 2}` | SKIP |
+| 未提交改动 | `if(Test-Path .git){ $s=git status --porcelain; if($LASTEXITCODE -eq 0 -and -not $s){exit 0}else{exit 1} }else{exit 2}` | SKIP |
+<!-- ops-check:end -->
+
+## 八、交付约定（项目级 · 一次定死）
+
+- 发布目标：【GitHub 仓库地址 / 只本地跑，不发布】
+- 版本号与 tag：【主.次.修；T2 必须打 tag，T0/T1 小改可用一条 commit】
+- 回滚方式：【git revert / 迁移回滚脚本 / 备份还原】
+- 界面验收点：【响应式断点、有没有横向滚动、深浅色模式】
+
+## 九、业务全景图
+
+- 出图时机：【开工前先出 / 收尾时出】——**开工时先看这一行：还是空的，就问一句"要不要先出业务全景图？"，把答案填进来，填过就不再重复问。**
+  - 填「开工前先出」：开工前先用 Mermaid 出一版草图（一屏、几分钟），指导这一轮怎么拆；
+  - 填「收尾时出」：这一轮做完、收尾时再生成；
+  - 两种都行，但之后流程或分层变了，都要同步更新这张图。
+- 文件：`docs\业务全景图.md`（Mermaid 代码块），README 里留一行链接。
+- 画什么：外部入口 → 各层 → 出口，一屏看完；标出哪些层可替换、数据落在哪、分支与终止状态；不画类/字段级细节。
+
+## 十、这个项目反复踩过的坑
+
+【坑 + 什么时候发现的 + 怎么避免；同一类踩两次，第三次之前必须升级成规则或测试】

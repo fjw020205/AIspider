@@ -1,0 +1,22 @@
+{
+  "name": "AIspider",
+  "version": "1.0.0",
+  "entry": "dist/main.mjs",
+  "artifact": "AIspider-{version}",
+  "files": [
+    "dist/main.mjs",
+    "dist/preload.cjs",
+    "dist/ui.js",
+    "desktop/index.html",
+    "desktop/style.css",
+    "desktop/models.ps1",
+    "python/*.py",
+    "requirements.txt",
+    "README.md",
+    "config/release.json"
+  ],
+  "runtime": {
+    "electron": "node_modules/electron/dist",
+    "python": ".venv"
+  }
+}

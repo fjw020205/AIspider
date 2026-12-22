@@ -1,0 +1,350 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {load,readText} from '../src/targets.ts'
+import {conversation} from '../src/dify.ts'
+import {run,runFlowTarget,alignHistory,sameHistory,sentBaseline,agentReply} from '../src/targets/zhongtong.ts'
+test('启动从官网进入客服，只点击一次，已有客服时直接复用',async()=>{
+  for(const existing of [true,false]){
+    const actions:string[]=[]
+    let host=existing?'kf.zto.com':''
+    await run({async call(action,args:any){
+      actions.push(action)
+      if(action==='focus') return existing || (actions.includes('open') && args.target.host==='www.zto.com' && args.path==='/')
+      if(action==='open'){assert.equal(args.url,'https://www.zto.com/');host='www.zto.com'}
+      if(action==='bind') assert.equal(host,args.target.host)
+      if(action==='click'){assert.deepEqual(args.rule,{role:'Text',text:'在线客服'});host='kf.zto.com'}
+      return true
+    }},'enter',[])
+    assert.deepEqual(actions,existing?['focus','bind']:['focus','focus','focus','focus','open','focus','bind','find','click','bind'])
+  }
+})
+test('R17 恢复到官网首页时复用并只点击一次',async()=>{
+  const actions:string[]=[]
+  await run({async call(action:string,args:any){
+    actions.push(action+':'+(args.target?.host??args.rule.text))
+    if(action==='focus') return args.target.host==='www.zto.com' && args.path==='/'
+    return true
+  }},'enter',[])
+  assert.deepEqual(actions,['focus:kf.zto.com','focus:www.zto.com','bind:www.zto.com','find:在线客服','click:在线客服','bind:kf.zto.com'])
+})
+test('W3 新开前复查迟到的客服或首页',async()=>{
+  for(const host of ['kf.zto.com','www.zto.com']){
+    let checks=0, clicks=0
+    await run({async call(action,args:any){
+      assert.notEqual(action,'open')
+      if(action==='focus') return ++checks>2 && args.target.host===host
+      if(action==='click') clicks++
+      return true
+    }},'enter',[])
+    assert.equal(clicks,host==='kf.zto.com'?0:1)
+  }
+})
+test('C53-1 登录等待期间前台切换不中断，回到浏览器后继续',async()=>{
+  const actions:string[]=[]
+  const logs:string[]=[]
+  const original=console.log
+  let binds=0
+  console.log=(message?:unknown)=>{logs.push(String(message))}
+  try {
+    await run({async call(action:string,args:any){
+      actions.push(action)
+      if(action==='focus') return args.target.host==='www.zto.com' && args.path==='/'
+      if(action==='bind' && args.target.host==='www.zto.com'){
+        if(!binds++){
+          assert.equal(args.waiting,true)
+          throw Error('前台窗口改变，已停止')
+        }
+        assert.equal(args.waiting,false)
+        return true
+      }
+      if(action==='click') assert.deepEqual(args.rule,{role:'Text',text:'在线客服'})
+      return true
+    }},'enter',[])
+  } finally {console.log=original}
+  assert.equal(binds,2)
+  assert.equal(actions.filter(action=>action==='click').length,1)
+  assert.ok(logs.some(line=>line.includes('浏览器不在前台')),logs.join('\n'))
+})
+test('G28 标题变化重新检查，失焦立即停止',async()=>{
+  let checks=0
+  await assert.rejects(run({async call(action,args:any){
+    if(action==='focus') return true
+    assert.equal(action,'bind')
+    if(!checks++) throw Error('窗口标题改变，已停止')
+    assert.equal(args.waiting,true)
+    throw Error('前台窗口改变，已停止')
+  }},'enter',[]),/前台窗口改变/)
+  assert.equal(checks,2)
+})
+test('L08 本人登录后继续一次，入口不限定坐标',async()=>{
+  let checks=0, clicks=0
+  await run({async call(action,args:any){
+    if(action==='focus') return args.target.host==='www.zto.com'
+    if(action==='bind' && checks++===0) throw Error('请本人登录')
+    if(action==='click'){assert.equal(checks,2);assert.equal(args.area,undefined);clicks++}
+    return true
+  }},'enter',[])
+  assert.equal(clicks,1)
+})
+const line={role:'Text',text:'你好',x:.3,y:.4}
+test('N15 命令行不输入控制标记',async()=>{
+  for(const text of ['[DONE]','[MANUAL]','正文[DONE]']){
+    let count=0
+    const driver={async call(action:string){
+      if(action==='scan') return [{...line,text:count++?'新消息':'旧消息'}]
+      assert.equal(action,'bind')
+    }}
+    const task=run(driver,'auto',['--calibrated','--send'],async()=>text)
+    if(text==='[DONE]') await task
+    else await assert.rejects(task,/人工/)
+  }
+})
+
+test('无需注册即可加载不同目标',async()=>{
+  const other=await load('notepad')
+  assert.notEqual(other.run,(await load('zhongtong')).run)
+  await assert.rejects(load('../worker'))
+})
+test('仅无有效文本时触发 OCR',async()=>{
+  for(const valid of [true,false]){
+    const calls:string[]=[]
+    const items=await readText({async call(action){calls.push(action);return valid||action==='ocr'?[line]:[{...line,role:'Button'}]}},[0,0,1,1])
+    assert.deepEqual(items,[line]); assert.deepEqual(calls,valid?['scan']:['scan','ocr'])
+  }
+})
+test('默认只读，不允许单独 --send',async()=>{
+  const driver={async call(action:string){assert.equal(action,'bind')}}
+  await assert.rejects(run(driver,'auto',['--send']),/calibrated/)
+})
+test('稳定新消息才生成，输入回读后只点击一次，验证失败不重发',async()=>{
+  let n=0
+  const actions:string[]=[]
+  const driver={async call(action:string,args?:any){
+    if(action==='click') assert.equal(args.expectedDraft,'回复')
+    if(action==='scan'){
+      if(n++===5) throw Error('窗口改变')
+      return [{...line,text:n===1?'旧消息':'新消息'}]
+    }
+    actions.push(action)
+  }}
+  await assert.rejects(run(driver,'auto',['--calibrated','--send'],async text=>{assert.equal(text,'新消息');return '回复'}),/窗口改变/)
+  assert.deepEqual(actions,['bind','type','click'])
+})
+test('发送后回读只接受新增一条我方消息，重复回显不算成功且不重发',async t=>{
+  let scans=0, clicks=0, clock=0, fast=false
+  t.mock.method(Date,'now',()=>clock+=fast?100000:1)
+  const old={...line,y:.1}
+  const msg={...line,text:'新消息',y:.2}
+  const sent={...line,text:'回复',x:.8,y:.3}
+  const frames=[[old],[old,msg],[old,msg],[old,msg],[old,msg],[old,msg,sent,{...sent,y:.4}]]
+  const driver={async call(action:string){
+    if(action==='bind'||action==='type') return true
+    if(action==='click'){clicks++;fast=true;return true}
+    assert.equal(action,'scan')
+    if(scans>=frames.length) throw Error('窗口改变')
+    return frames[scans++]
+  }}
+  await assert.rejects(run(driver,'auto',['--calibrated','--send'],async()=> '回复'),/超时/)
+  assert.equal(clicks,1)
+  assert.deepEqual(scans,6)
+})
+const row=(side:string,text:string,source='Text')=>({side,text,source})
+test('真实客服页：顶部虚拟滚动裁掉旧消息仍能对齐，新增消息即算变化',()=>{
+  const time=row('unknown','12月22日12:38')
+  const old=row('agent','亲亲，您已经很久没有发送消息了')
+  const current=[row('self','网点查询'),time,old]
+  const trimmed=[time,old]
+  assert.deepEqual(alignHistory(current,trimmed),{dropped:1,kept:2})
+  assert.equal(sameHistory(current,trimmed),true)
+  assert.equal(sameHistory(current,[time,old,row('agent','新回复')]),false)
+  assert.equal(alignHistory(current,[time,row('agent','被修改')]),null)
+})
+test('真实客服页：快速回复与时间戳不误判发送失败，重复回显仍拒绝',()=>{
+  const old=row('agent','旧回复')
+  const time=row('unknown','12月22日13:01')
+  const self=row('self','你好，我想查询网点的联系电话')
+  const reply1=row('agent','亲亲，查询网点号码可点击下方蓝色按钮入口输入您需要查询地区的详细地址进行查询哦~')
+  const reply2=row('agent','（亲亲可自行点击放大窗口哦）')
+  const current=[row('self','网点查询'),old]
+  const items=[old,time,self,reply1,reply2]
+  const baseline=sentBaseline(current,items,self.text)
+  assert.deepEqual(baseline,[old,time,self])
+  assert.equal(sentBaseline(current,[old,time,self,self],self.text),null)
+  assert.equal(sentBaseline(current,[old,time,{...self,text:'别的话'}],self.text),null)
+  assert.equal(sentBaseline(current,[old,time,row('agent','先说话'),self],self.text),null)
+  assert.equal(sentBaseline(current,[row('self','网点查询'),row('agent','被改'),time,self],self.text),null)
+})
+test('真实客服页：同一轮多气泡合并为一条客服回复，异常发言与视觉结果停止',()=>{
+  const self=row('self','你好，我想查询网点的联系电话')
+  const reply1=row('agent','亲亲，查询网点号码可点击下方蓝色按钮入口')
+  const reply2=row('agent','（亲亲可自行点击放大窗口哦）')
+  const current=[self]
+  const turn=agentReply(current,[self,reply1,reply2])
+  assert.equal(turn.reply,'亲亲，查询网点号码可点击下方蓝色按钮入口\n（亲亲可自行点击放大窗口哦）')
+  assert.equal(turn.next.length,3)
+  assert.equal(agentReply(current,[self]),null)
+  assert.equal(agentReply(current,[self,row('unknown','12月22日13:01'),reply1]).reply,reply1.text)
+  const reset=agentReply(current,[row('agent','亲亲，为了更好的为您解答，您可以先选择想要咨询的业务哦~'),row('agent','网点电话')])
+  assert.equal(reset.reply,'亲亲，为了更好的为您解答，您可以先选择想要咨询的业务哦~\n网点电话')
+  assert.throws(()=>agentReply(current,[row('self','别的话')]),/对话已改变/)
+  assert.throws(()=>agentReply(current,[self,row('unknown','系统异常')]),/出现未知或异常发言/)
+  assert.throws(()=>agentReply(current,[self,row('agent','视觉内容','Vision')]),/出现未知或异常发言/)
+  assert.throws(()=>agentReply(current,[self,row('agent','旧'),row('self','我方新增')]),/出现未知或异常发言/)
+})
+test('真实客服页：会话重排后仍可识别最新人工回复，异常自发言仍拦截',()=>{
+  const self=row('self','人工客服')
+  const before=[row('agent','旧菜单'),self]
+  const after=[row('agent','旧欢迎'),row('unknown','12月22日13:38'),self,row('agent','亲亲，请问有什么可以帮您的呢')]
+  assert.equal(agentReply(before,after,'人工客服')?.reply,'亲亲，请问有什么可以帮您的呢')
+  assert.throws(()=>agentReply(before,[self,row('self','别的话'),row('agent','异常')],'人工客服'),/对话已改变|异常发言/)
+  assert.throws(()=>agentReply(before,after),/对话已改变/)
+  const menu=[row('agent','亲亲，为了更好的为您解答，您可以先选择想要咨询的业务哦~'),row('unknown','网点电话')]
+  assert.ok(agentReply([row('agent','旧菜单')],menu)?.reply.includes('选择想要咨询的业务'))
+})
+test('真实客服页：转接状态与坐席信息不误判异常，人工接入文本可识别',()=>{
+  const self=row('self','人工客服')
+  const current=[self]
+  const items=[
+    self,
+    row('unknown','正在为您转接人工客服，耐心等待哟'),
+    row('unknown','中通半安'),
+    row('unknown','在线客服'),
+    row('unknown','12月22日13:06'),
+    row('agent','会话被客服代表半安接起'),
+    row('agent','我是人工很高兴为您效劳~')
+  ]
+  const turn=agentReply(current,items)
+  assert.equal(turn.reply,'会话被客服代表半安接起\n我是人工很高兴为您效劳~')
+})
+test('真实小通快速回复：未知侧猜你想问菜单行跳过并保留机器人正文',()=>{
+  const self=row('self','你好')
+  const turn=agentReply([self],[
+    self,
+    row('unknown','12月22日14:19'),
+    row('agent','嘻嘻您好呀，我是小通~请问有什么可以帮到您？'),
+    row('unknown','猜您可能还想了解:'),
+    row('unknown','催快递'),
+    row('unknown','快件丢失'),
+    row('unknown','快递破损'),
+    row('unknown','查快递'),
+    row('unknown','签收未收到'),
+    row('unknown','需要改地址')
+  ])
+  assert.equal(turn?.reply,'嘻嘻您好呀，我是小通~请问有什么可以帮到您？')
+})
+test('真实客服页：页面级转接提示与坐席接起信号参与人工判定，坐席卡片不误判异常',()=>{
+  const self=row('self','人工客服')
+  const pending=agentReply([self],[self,row('unknown','正在为您转接人工客服，耐心等待哟')])
+  assert.equal(pending?.reply,'正在为您转接人工客服，耐心等待哟')
+  const human=agentReply([self],[self,row('unknown','客服代表川柏接起')])
+  assert.equal(human?.reply,'客服代表川柏接起')
+  const card=agentReply([self],[self,row('unknown','中通川柏 在线客服'),row('agent','会话被客服代表川柏接起')])
+  assert.equal(card?.reply,'会话被客服代表川柏接起')
+})
+test('任务配置中心：流程识别策略与回复超时按配置生效',async()=>{
+  for(const method of ['uia','ocr'] as const){
+    let scans=0, ocrs=0
+    const items:[{role:string,text:string,x:number,y:number}]=[{role:'Text',text:'历史消息',x:.3,y:.3}]
+    const driver={async call(action:string,args?:any){
+      if(action==='bind'||action==='type') return true
+      if(action==='scan'){scans++;return items.map(item=>({...item}))}
+      if(action==='ocr'){ocrs++;return items.map(item=>({...item}))}
+      if(action==='click'){assert.equal(args.expectedDraft,'你好，我想查询网点的联系电话');items.push({role:'Text',text:args.expectedDraft,x:.8,y:.4});return true}
+      throw Error('未预期动作：'+action)
+    }}
+    const started=Date.now()
+    const result=await runFlowTarget(driver,{goal:'查询网点电话',method,timeoutMs:50,log:()=>{}})
+    assert.equal(result.status,'manual')
+    assert.match(result.reason,/等待结果超时/)
+    assert.ok(Date.now()-started<3000)
+    assert.equal(method==='uia'?ocrs:scans,0)
+    assert.equal(method==='ocr'?ocrs>0:scans>0,true)
+  }
+})
+test('实时执行监控：推送阶段、识别区域与对话记录',async()=>{
+  const items:[{role:string,text:string,x:number,y:number}]=[{role:'Text',text:'历史消息',x:.3,y:.3}]
+  const progress:{phase?:string,rows?:{side:string,text:string}[]}[]=[]
+  const driver={async call(action:string,args?:any){
+    if(action==='bind'||action==='type') return true
+    if(action==='scan') return items.map(item=>({...item}))
+    if(action==='click'){items.push({role:'Text',text:args.expectedDraft,x:.8,y:.4});return true}
+    throw Error('未预期动作：'+action)
+  }}
+  const result=await runFlowTarget(driver,{goal:'转人工咨询网点电话',method:'uia',timeoutMs:50,log:()=>{},onProgress:update=>progress.push(update)})
+  assert.equal(result.status,'manual')
+  const phases=progress.map(item=>item.phase).filter((phase):phase is string=>!!phase)
+  assert.ok(phases.includes('主动咨询'),'缺少主动咨询阶段')
+  assert.ok(phases.includes('等待回复'),'缺少等待回复阶段')
+  assert.ok(phases.includes('人工接管'),'缺少人工接管阶段')
+  const rows=progress.filter(item=>item.rows?.length).at(-1)?.rows??[]
+  assert.ok(rows.some(row=>row.side==='self'&&row.text.trim()),'缺少已发送对话记录')
+})
+test('Dify 模拟：保留会话，拒绝包含完整或未闭合思考标签的整条回复',async t=>{
+  process.env.DIFY_BASE_URL='http://localhost/v1'; process.env.DIFY_API_KEY='test'; process.env.DIFY_APP_TYPE='chat'
+  let n=0
+  t.mock.method(globalThis,'fetch',async(url,opts)=>{
+    assert.equal(String(url),'http://localhost/v1/chat-messages')
+    if(n) assert.equal(JSON.parse(opts.body).conversation_id,'session')
+    return Response.json({answer:['公开','<think>hidden</think>公开','<think>unfinished'][n++],conversation_id:'session'})
+  })
+  const reply=conversation()
+  assert.equal(await reply('你好'),'公开')
+  await assert.rejects(reply('你好'),/停止发送/)
+  await assert.rejects(reply('你好'),/停止发送/)
+})
+test('C52-1/C52-3 手动扫码登录等待窗口至少五分钟且超时提示先不要关闭浏览器',async()=>{
+  const mod=await import('../src/targets/zhongtong.ts') as typeof import('../src/targets/zhongtong.ts')&Record<string,unknown>
+  assert.equal(typeof mod.LOGIN_WAIT_MS,'number')
+  assert.ok((mod.LOGIN_WAIT_MS as number)>=300000,`等待窗口 ${String(mod.LOGIN_WAIT_MS)}ms 少于 5 分钟`)
+  assert.equal(typeof mod.loginWaitTimeoutHint,'function')
+  const hint=(mod.loginWaitTimeoutHint as (e:unknown)=>string)(new Error('等待结果超时，停止且不重复操作'))
+  assert.match(hint,/登录等待超时/)
+  assert.match(hint,/不要先关闭浏览器/)
+  assert.equal((mod.loginWaitTimeoutHint as (e:unknown)=>string)(new Error('其他错误')),'')
+})
+test('R22 首次读取页面变化安全暂停为人工接管且不发送',async()=>{
+  const actions:string[]=[],logs:string[]=[]
+  const driver={async call(action:string){
+    actions.push(action)
+    if(action==='scan') throw Error('前台窗口改变，已停止')
+    return true
+  }}
+  const result=await runFlowTarget(driver,{
+    goal:'咨询寄件包装要求',method:'uia',maxTurns:1,timeoutMs:50,
+    reply:async()=>{throw Error('不应调用模型')},log:m=>logs.push(m)
+  })
+  assert.equal(result.status,'manual')
+  assert.equal(result.reason,'前台窗口改变，已停止')
+  assert.equal(result.issue,'页面变化')
+  assert.equal(result.guide,'页面或对话已变化，请核对当前页面与草稿，确认后再继续')
+  assert.deepEqual(result.sent,[])
+  assert.equal(result.modelCalls,0)
+  assert.equal(result.transferAttempts,0)
+  assert.deepEqual(actions,['scan'])
+  assert.ok(logs.some(l=>l.includes('异常安全暂停（页面变化）：前台窗口改变，已停止；未自动重试')),logs.join('\n'))
+})
+test('R22 断点首次读取登录失效保留已发送与计数且不重试',async()=>{
+  let scans=0
+  const actions:string[]=[],logs:string[]=[]
+  const driver={async call(action:string){
+    actions.push(action)
+    if(action==='scan'){scans++;throw Error('已进入中通登录页，请本人登录后继续')}
+    return true
+  }}
+  const resume={sent:['人工客服','人工客服'],transferAttempts:2,transferConfirmed:false,modelCalls:1,transferMode:true,transferReason:'目标为转人工',branchSent:false,orderSent:false,consultationSent:false,turns:1}
+  const result=await runFlowTarget(driver,{
+    goal:'咨询寄件包装要求',method:'uia',maxTurns:2,timeoutMs:50,
+    reply:async()=>{throw Error('不应调用模型')},resume,log:m=>logs.push(m)
+  })
+  assert.equal(result.status,'manual')
+  assert.equal(result.reason,'已进入中通登录页，请本人登录后继续')
+  assert.equal(result.issue,'登录失效')
+  assert.equal(result.guide,'请在专用浏览器完成登录，核对客服页面后从历史任务继续')
+  assert.deepEqual(result.sent,['人工客服','人工客服'])
+  assert.equal(result.transferAttempts,2)
+  assert.equal(result.transferConfirmed,false)
+  assert.equal(result.modelCalls,1)
+  assert.equal(scans,1)
+  assert.deepEqual(actions,['scan'])
+  assert.ok(logs.some(l=>l.includes('异常安全暂停（登录失效）：已进入中通登录页，请本人登录后继续；未自动重试')),logs.join('\n'))
+})

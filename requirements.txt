@@ -1,0 +1,6 @@
+pywin32
+pywinauto
+mss
+rapidocr-onnxruntime
+opencv-python
+numpy
