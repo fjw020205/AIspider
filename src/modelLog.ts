@@ -40,7 +40,7 @@ export function estimateCost(service:string,tokens?:number,env:NodeJS.ProcessEnv
 
 export function writeModelLog(entry:{
   service:string
-  operation:'check'|'reply'|'transfer'
+  operation:'check'|'reply'|'transfer'|'workflow'
   appType?:string
   endpoint:string
   input:string

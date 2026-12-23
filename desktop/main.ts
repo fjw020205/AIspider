@@ -12,10 +12,12 @@ import {readModelCalls} from '../src/modelLog.ts'
 import {app,BrowserWindow,ipcMain,dialog,safeStorage} from 'electron'
 import {fileURLToPath} from 'node:url'
 import {worker} from '../src/worker.ts'
-import {conversation} from '../src/dify.ts'
+import {conversation,workflowModel} from '../src/dify.ts'
 import {createControl} from '../src/control.ts'
 import {classifyIssue,issueGuide} from '../src/safety.ts'
 import {reader,type Target,type Method} from './capture.ts'
+import {runWorkflowSession,validateWorkflowRun} from '../src/workflowRun.ts'
+import {createWorkflowStore,defaultWorkflowFile} from '../src/workflowStore.ts'
 
 const smoke=process.argv.includes('--smoke')
 const apps=smoke?registry([...builtins,{
@@ -23,11 +25,13 @@ const apps=smoke?registry([...builtins,{
   async bind(){throw Error('测试窗口禁止设备操作')},sender:()=> '单据'
 }]):production
 const page=new URL('../desktop/index.html',import.meta.url).href
+const isPage=(url:string)=>process.platform==='win32'?url.toLowerCase()===page.toLowerCase():url===page
 let driver:ReturnType<typeof worker>|undefined
 let read:ReturnType<typeof reader>|undefined
 let task:{steps:ReturnType<typeof loop>,calls:unknown[]}|undefined
 let flow:{control:ReturnType<typeof createControl>}|undefined
-function stop(){flow?.control.stop(); flow=undefined; task?.steps.return(undefined); task=undefined; driver?.close(); driver=undefined; read=undefined}
+let wf:{control:ReturnType<typeof createControl>}|undefined
+function stop(){flow?.control.stop(); flow=undefined; wf?.control.stop(); wf=undefined; task?.steps.return(undefined); task=undefined; driver?.close(); driver=undefined; read=undefined}
 app.on('before-quit',stop)
 app.on('window-all-closed',()=>app.quit())
 let workbench:BrowserWindow|undefined
@@ -57,9 +61,11 @@ async function returnToWorkbench(win:BrowserWindow){
 }
 const smokeTasks=join(tmpdir(),'aispider-smoke-tasks.json')
 const smokeCalls=join(tmpdir(),'aispider-smoke-model-calls.jsonl')
+const smokeWorkflows=join(tmpdir(),'aispider-smoke-workflows.json')
 if(smoke){
   rmSync(smokeTasks,{force:true})
   rmSync(smokeCalls,{force:true})
+  rmSync(smokeWorkflows,{force:true})
   setModelLog(smokeCalls)
   writeFileSync(smokeCalls,[
     {at:'2026-12-22T11:00:00.000Z',service:'Dify',operation:'check',appType:'workflow',endpoint:'https://api.dify.ai/v1/workflows/run',
@@ -69,6 +75,7 @@ if(smoke){
   ].map(row=>JSON.stringify(row)).join('\n')+'\n','utf8')
 } else setModelLog(defaultModelLog())
 const tasks=createTaskStore(smoke?smokeTasks:defaultTaskStore())
+const workflows=createWorkflowStore(smoke?smokeWorkflows:defaultWorkflowFile())
 if(smoke){
   tasks.save({
   id:'smoke-task',startedAt:'2026-12-22T10:00:00.000Z',updatedAt:'2026-12-22T10:00:10.000Z',
@@ -108,7 +115,7 @@ else app.whenReady().then(async()=>{
   const keys=smoke?null:modelKeys(fileURLToPath(new URL('../.local-keys/',import.meta.url)),safeStorage,process.env)
   let checking=false
   async function probeModel(name:string){
-    if(task||smoke||driver||checking||!['Dify','DeepSeek'].includes(name)) throw Error('检测不可用')
+    if(task||smoke||driver||checking||wf||!['Dify','DeepSeek'].includes(name)) throw Error('检测不可用')
     checking=true
     try {
       const {response}=await dialog.showMessageBox(win,{type:'question',buttons:['取消','确认检测'],defaultId:0,cancelId:0,
@@ -117,12 +124,12 @@ else app.whenReady().then(async()=>{
     } finally {checking=false}
   }
   ipcMain.handle('desk',(event,op:string,name:Target,method:any,payload?:any)=>{
-    if(event.sender!==wc || event.senderFrame!==wc.mainFrame || wc.getURL()!==page) throw Error('来源无效')
+    if(event.sender!==wc || event.senderFrame!==wc.mainFrame || !isPage(wc.getURL())) throw Error('来源无效')
     switch(op){
       case 'businesses': return apps.list()
       case 'simulate': {
         const sim=apps.get(name).simulation
-        if(task||driver||checking||!sim||typeof method!=='string'||!Object.hasOwn(sim.scenarios,method)) throw Error('模拟不可用')
+        if(task||driver||checking||wf||!sim||typeof method!=='string'||!Object.hasOwn(sim.scenarios,method)) throw Error('模拟不可用')
         const port=sim.create(method)
         task={steps:loop(port),calls:port.calls}
         return
@@ -164,7 +171,7 @@ else app.whenReady().then(async()=>{
           if(!previous.checkpoint) throw Error('历史任务缺少断点信息，无法继续')
           if(!['interrupted','manual','stopped','error'].includes(previous.status)) throw Error('该历史任务无需继续')
         }
-        if(smoke||task||driver||flow||checking) throw Error('流程不可用')
+        if(smoke||task||driver||flow||wf||checking) throw Error('流程不可用')
         const emit=(event:unknown)=>{if(!wc.isDestroyed()) wc.send('flow',event)}
         const log=(message:string)=>emit({kind:'log',message:message.replace('已暂停，按 p 继续，s 停止，m 人工接管','已暂停，可用工作台按钮继续、停止或人工接管')})
         const control=createControl(log)
@@ -261,6 +268,83 @@ else app.whenReady().then(async()=>{
         else throw Error('未知流程控制')
         return flow.control.state()
       }
+      case 'workflowList':
+        return workflows.list().map(({name,updatedAt})=>({name,updatedAt}))
+      case 'workflowLoad':
+        return workflows.get(typeof payload?.name==='string'?payload.name.trim():'')
+      case 'workflowSave': {
+        const saved=workflows.save(typeof payload?.name==='string'?payload.name.trim():'',payload?.steps)
+        return {saved:{name:saved.name,updatedAt:saved.updatedAt},list:workflows.list().map(({name,updatedAt})=>({name,updatedAt}))}
+      }
+      case 'workflowDelete': {
+        workflows.remove(typeof payload?.name==='string'?payload.name.trim():'')
+        return workflows.list().map(({name,updatedAt})=>({name,updatedAt}))
+      }
+      case 'workflowRun': {
+        if(method!=='auto'&&method!=='uia'&&method!=='ocr') throw Error('未知识别策略')
+        const config=validateWorkflowRun(payload)
+        if(smoke||task||driver||flow||wf||checking) throw Error('流程编排不可用')
+        const emit=(event:any)=>{if(!wc.isDestroyed()) wc.send('workflow',event)}
+        const log=(message:string)=>emit({kind:'log',message})
+        const control=createControl(log)
+        const local=worker()
+        wf={control}; driver=local
+        void (async()=>{
+          try {
+            const plugin=apps.get(name)
+            const read=async(args:Record<string,unknown>)=>{
+              let catalog:any=apps
+              if(Array.isArray(args.area)&&args.area.length===4){
+                catalog={get:(id:string)=>id===name?{...plugin,area:args.area}:apps.get(id)}
+              }
+              const frame=await reader(local,name,method as Method,log,catalog,'reuse-only')()
+              log(`真实读取完成 · ${frame.method} · ${frame.rows.length} 条`)
+              return frame.rows.map(row=>row.text).join('\n')
+            }
+            const model=async(prompt:string)=>{
+              const service=(['Dify','DeepSeek'] as const).find(item=>!!keys?.key(item))
+              if(!service) throw Error('未配置 Dify 或 DeepSeek 密钥，无法调用真实模型')
+              log(`调用真实模型 · ${service}`)
+              return await workflowModel(prompt,service,keys?.key(service))
+            }
+            const act=async(op:'click'|'input',args:Record<string,unknown>)=>{
+              const area=plugin.actArea??plugin.area
+              await control.checkpoint()
+              if(op==='click'){
+                const rule={role:String(args.role??'Text'),text:String(args.text)}
+                log(`核对点击目标 · ${rule.role} · ${rule.text}`)
+                const found=await local.call('find',{rule,area}) as {role?:unknown,text?:unknown}
+                if(!found||found.text!==rule.text||(found.role!=='OCR'&&found.role!==rule.role)) throw Error('目标控件已变化，请重新核对')
+                await control.checkpoint()
+                await local.call('click',{rule,area})
+                log(`已点击 · ${rule.text}`)
+                return true
+              }
+              if(typeof args.field==='string'){
+                const controls=await local.call('scan',{area}) as {text?:unknown}[]
+                if(!Array.isArray(controls)||!controls.some(item=>typeof item?.text==='string'&&item.text.includes(args.field as string))) throw Error(`未找到输入框标识：${args.field}`)
+              }
+              const rule={role:'Edit'}
+              const found=await local.call('find',{rule,area}) as {role?:unknown}
+              if(!found||found.role!=='Edit') throw Error('目标输入框已变化，请重新核对')
+              await control.checkpoint()
+              await local.call('type',{rule,text:String(args.text),area})
+              log(`已输入 · ${String(args.text).length} 字`)
+              return true
+            }
+            const result=await runWorkflowSession(config,{read,model,act,control,log})
+            emit({kind:'result',result,control:control.state()})
+          } catch(error) {
+            const message=error instanceof Error?error.message:String(error)
+            emit({kind:'error',message,control:control.state()})
+          } finally {
+            if(driver===local){local.close();driver=undefined}
+            if(wf?.control===control) wf=undefined
+            await returnToWorkbench(win)
+          }
+        })()
+        return true
+      }
       case 'stop':
         stop()
         return apps.get(name).returnFocus?returnToWorkbench(win):true
@@ -276,7 +360,7 @@ else app.whenReady().then(async()=>{
           if(op==='scan') return [.3,.6].map(y=>({role:'Text',x:.3,y,text:'你好'}))
           throw Error('禁止设备操作')
         }},name,method)()
-        if(task||driver||smoke||checking) throw Error('采集不可用')
+        if(task||driver||smoke||checking||wf) throw Error('采集不可用')
         apps.get(name)
         const local=worker()
         try { read=reader(local,name,method,message=>{if(driver===local && !wc.isDestroyed()) wc.send('stage',message)},apps,'start'); driver=local }
@@ -295,7 +379,9 @@ else app.whenReady().then(async()=>{
   }
   const navigation=await wc.executeJavaScript(`(async()=>{
     for(let i=0;i<100 && (!document.querySelector('select') || !document.body.innerText.includes('历史任务与断点恢复') || !document.body.innerText.includes('调用 2 次'));i++) await new Promise(r=>setTimeout(r,20))
-    const target=document.querySelector('select'); target.value='zhongtong'; target.dispatchEvent(new Event('change'))
+    const target=document.querySelector('select')
+    if(target.value!=='zhongtong') return false
+    target.value='zhongtong'; target.dispatchEvent(new Event('change'))
     await Promise.resolve()
     const text=document.body.innerText
     return text.includes('自动进入官网客服') && !text.includes('5 秒内切换前台') && document.querySelectorAll('aside button').length===4 &&
@@ -307,7 +393,7 @@ else app.whenReady().then(async()=>{
       document.querySelectorAll('aside input').length===5 &&
       [...document.querySelectorAll('header button')].some(b=>b.textContent==='清除登录态')
   })()`)
-  if(!navigation) throw Error('导航提示或独立检测按钮缺失')
+  if(!navigation) throw Error('默认业务不是中通客服或导航提示/独立检测按钮缺失')
   console.log('PASS navigation UI + two service controls + flow config')
   const flowUi=await wc.executeJavaScript(`(async()=>{
     const bad=config=>window.desk.flowStart('zhongtong',config).then(()=>false,()=>true)
@@ -487,6 +573,50 @@ else app.whenReady().then(async()=>{
   })()`)
   if(!workflowUi.ok) throw Error('流程编排检查失败 '+workflowUi.step+' '+JSON.stringify(workflowUi))
   console.log('PASS workflow visual editor and offline run')
+  const workflowLive=await wc.executeJavaScript(`(async()=>{
+    const wait=ms=>new Promise(r=>setTimeout(r,ms))
+    const text=()=>document.body.innerText
+    const open=[...document.querySelectorAll('header button')].find(b=>b.textContent==='流程编排')
+    if(!open) return {ok:false,step:'open'}
+    open.click(); await wait(80)
+    if(!text().includes('可视化流程编排')||!text().includes('真实运行（只读）')) return {ok:false,step:'title'}
+    if(!text().includes('保存流程')||!text().includes('运行模式')) return {ok:false,step:'tools'}
+    const steps=[{id:'r1',type:'action',op:'read',args:{},saveAs:'text'}]
+    const saved=await window.desk.workflowSave('冒烟流程',steps)
+    if(saved.saved.name!=='冒烟流程'||saved.list.length!==1||saved.list[0].name!=='冒烟流程') return {ok:false,step:'save',saved}
+    const list=await window.desk.workflowList()
+    if(list.length!==1||list[0].name!=='冒烟流程') return {ok:false,step:'list',list}
+    const loaded=await window.desk.workflowLoad('冒烟流程')
+    if(loaded.name!=='冒烟流程'||loaded.steps.length!==1||loaded.steps[0].id!=='r1') return {ok:false,step:'load',loaded}
+    const clickStep=[{id:'c1',type:'action',op:'click',args:{text:'按钮'},saveAs:'x'}]
+    const readDenied=await window.desk.workflowRun('notepad','auto',{steps:clickStep,mode:'read',confirmed:false}).then(()=>'',e=>String(e.message||e))
+    if(!readDenied.includes('只读模式禁止点击或输入操作')) return {ok:false,step:'readGuard',readDenied}
+    const confirmDenied=await window.desk.workflowRun('notepad','auto',{steps:clickStep,mode:'operate',confirmed:false}).then(()=>'',e=>String(e.message||e))
+    if(!confirmDenied.includes('操作模式需人工确认当前窗口与步骤')) return {ok:false,step:'confirmGuard',confirmDenied}
+    const busyDenied=await window.desk.workflowRun('notepad','auto',{steps,mode:'operate',confirmed:true}).then(()=>'',e=>String(e.message||e))
+    if(!busyDenied.includes('流程编排不可用')) return {ok:false,step:'smokeGuard',busyDenied}
+    const remaining=await window.desk.workflowDelete('冒烟流程')
+    if(remaining.length!==0) return {ok:false,step:'delete',remaining}
+    const nameInput=document.querySelector('.wf-toolbar input[type=text]')
+    if(!nameInput) return {ok:false,step:'nameInput'}
+    nameInput.value='界面流程'; nameInput.dispatchEvent(new Event('input')); await wait(30)
+    ;[...document.querySelectorAll('button')].find(b=>b.textContent==='保存流程').click()
+    for(let i=0;i<40&&!text().includes('已保存流程 · 界面流程');i++) await wait(50)
+    const savedSelect=[...document.querySelectorAll('.wf-toolbar label')].find(l=>l.textContent.includes('已保存流程'))?.querySelector('select')
+    if(!savedSelect||savedSelect.value!=='界面流程') return {ok:false,step:'uiSave',value:savedSelect?.value,text:text().slice(-300)}
+    ;[...document.querySelectorAll('button')].find(b=>b.textContent==='加载流程').click()
+    for(let i=0;i<40&&!text().includes('已加载流程 · 界面流程');i++) await wait(50)
+    if(!text().includes('已加载流程 · 界面流程')) return {ok:false,step:'uiLoad',text:text().slice(-300)}
+    ;[...document.querySelectorAll('button')].find(b=>b.textContent==='真实运行（只读）').click()
+    for(let i=0;i<40&&!text().includes('流程编排不可用');i++) await wait(50)
+    if(!text().includes('流程编排不可用')) return {ok:false,step:'uiRun',text:text().slice(-300)}
+    const back=[...document.querySelectorAll('header button')].find(b=>b.textContent==='返回工作台')
+    back.click(); await wait(80)
+    if(document.querySelector('.workflow')) return {ok:false,step:'uiClose'}
+    return {ok:true}
+  })()`)
+  if(!workflowLive.ok) throw Error('流程真实运行接线检查失败 '+workflowLive.step+' '+JSON.stringify(workflowLive))
+  console.log('PASS workflow persistence and live guards')
   const ok=await wc.executeJavaScript(`(async()=>document.querySelector('button') && document.body.innerText.includes('开始采集') && typeof require==='undefined' && typeof (await window.desk.status()).Dify==='boolean')()`)
   if(!ok) throw Error('界面或隔离验证失败')
   await wc.executeJavaScript(`window.desk.stop('notepad')`)

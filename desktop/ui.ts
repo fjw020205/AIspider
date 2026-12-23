@@ -4,7 +4,7 @@ import {preview,reviewed} from './review.ts'
 import type {Snapshot} from '../src/loop.ts'
 import type {TaskRecord} from '../src/taskStore.ts'
 import type {ModelCallRow,ModelCallSummary} from '../src/modelLog.ts'
-import {demoWorkflow,runWorkflow,validateWorkflow,type WorkflowConditionOp,type WorkflowResult,type WorkflowStep} from '../src/workflow.ts'
+import {demoWorkflow,runWorkflow,validateWorkflow,type WorkflowActionOp,type WorkflowConditionOp,type WorkflowResult,type WorkflowStep} from '../src/workflow.ts'
 const api=window.desk
 const simulation=shallowRef<Snapshot>(), scenario=ref('normal')
 const advancing=ref(false)
@@ -140,7 +140,10 @@ type WorkflowStepType=WorkflowStep['type']
 const workflowOpen=ref(false), workflowTemplate=ref('demo'), workflowType=ref<WorkflowStepType>('action')
 const workflowSteps=shallowRef<WorkflowStep[]>(demoWorkflow())
 const workflowResult=shallowRef<WorkflowResult|undefined>(), workflowError=ref(''), workflowRunning=ref(false)
-let workflowSeq=0
+const workflowMode=ref<'read'|'operate'>('read'), workflowConfirmed=ref(false)
+const workflowLiveLogs=shallowRef<string[]>([]), workflowLiveResult=shallowRef<WorkflowResult|undefined>(), workflowLiveError=ref('')
+const workflowSaved=shallowRef<{name:string,updatedAt:string}[]>([]), workflowName=ref(''), workflowSelected=ref('')
+let workflowSeq=0, workflowRunSeq=0
 const workflowTypeLabel:Record<WorkflowStepType,string>={action:'固定操作',condition:'条件判断',loop:'循环',model:'模型调用'}
 function nextWorkflowId(type:WorkflowStepType){workflowSeq++;return `wf-${type}-${workflowSeq}`}
 function newWorkflowStep(type:WorkflowStepType):WorkflowStep{
@@ -229,8 +232,89 @@ async function runOfflineWorkflow(){
     workflowRunning.value=false
   }
 }
-function workflowField(label:string,value:string,update:(value:string)=>void,type='text'){
-  return h('label',{class:'wf-field'},[label,h('input',{type,value,onInput:(e:Event)=>update((e.target as HTMLInputElement).value)})])
+function workflowErrorText(e:unknown){
+  const text=typeof e==='string'?e:e instanceof Error?e.message:String(e)
+  return text.split('Error: ').at(-1)!.trim().slice(0,180)
+}
+function workflowLog(text:string){
+  workflowLiveLogs.value=[...workflowLiveLogs.value,`${clock(Date.now())}   ${text}`].slice(-80)
+}
+async function refreshWorkflows(){
+  try {
+    const list=await api.workflowList()
+    workflowSaved.value=list
+    if(!list.some(item=>item.name===workflowSelected.value)) workflowSelected.value=list[0]?.name??''
+  } catch(e){workflowLiveError.value=workflowErrorText(e)}
+}
+async function saveWorkflow(){
+  if(workflowRunning.value) return
+  const name=workflowName.value.trim()
+  if(!name){workflowLiveError.value='流程名称需为 1–40 个字符'; return}
+  try {
+    const result=await api.workflowSave(name,structuredClone(workflowSteps.value) as WorkflowStep[])
+    workflowSaved.value=result.list
+    workflowSelected.value=result.saved.name
+    workflowName.value=result.saved.name
+    workflowLiveError.value=''
+    workflowLog(`已保存流程 · ${result.saved.name}`)
+  } catch(e){workflowLiveError.value=workflowErrorText(e)}
+}
+async function loadWorkflow(){
+  if(workflowRunning.value||!workflowSelected.value) return
+  try {
+    const saved=await api.workflowLoad(workflowSelected.value)
+    workflowSteps.value=structuredClone(saved.steps) as WorkflowStep[]
+    workflowName.value=saved.name
+    workflowResult.value=undefined
+    workflowError.value=''
+    workflowLiveResult.value=undefined
+    workflowLiveError.value=''
+    workflowLog(`已加载流程 · ${saved.name} · ${saved.steps.length} 步`)
+  } catch(e){workflowLiveError.value=workflowErrorText(e)}
+}
+async function deleteWorkflow(){
+  if(workflowRunning.value||!workflowSelected.value) return
+  const name=workflowSelected.value
+  try {
+    workflowSaved.value=await api.workflowDelete(name)
+    workflowSelected.value=workflowSaved.value[0]?.name??''
+    workflowLog(`已删除流程 · ${name}`)
+  } catch(e){workflowLiveError.value=workflowErrorText(e)}
+}
+async function runRealWorkflow(){
+  if(workflowRunning.value) return
+  workflowLiveResult.value=undefined
+  workflowLiveError.value=''
+  try {validateWorkflow(workflowSteps.value)} catch(e){workflowLiveError.value=workflowErrorText(e); return}
+  const mode=workflowMode.value
+  const confirmed=mode==='operate'&&workflowConfirmed.value
+  if(mode==='operate'&&!confirmed){workflowLiveError.value='操作模式需人工确认当前窗口与步骤'; return}
+  const seq=++workflowRunSeq
+  workflowRunning.value=true
+  workflowLiveLogs.value=[]
+  workflowLog(`启动${mode==='read'?'只读':'操作'}流程 · ${target.value} · ${strategy.value}`)
+  for(let i=current().countdown??0;i;i--){
+    workflowLog(`${i} 秒后真实运行 · 请切至目标窗口`)
+    await delay(1000)
+    if(seq!==workflowRunSeq) return
+  }
+  try {
+    const started=await api.workflowRun(target.value,strategy.value,{steps:structuredClone(workflowSteps.value) as WorkflowStep[],mode,confirmed})
+    if(!started){workflowRunning.value=false; workflowLiveError.value='流程编排未启动'}
+  } catch(e){
+    workflowRunning.value=false
+    workflowLiveError.value=workflowErrorText(e)
+    workflowLog(`启动失败：${workflowLiveError.value}`)
+  }
+}
+async function stopWorkflow(){
+  workflowRunSeq++
+  try {await api.stop(target.value)}
+  catch(e){workflowLiveError.value=workflowErrorText(e)}
+  workflowRunning.value=false
+}
+function workflowField(label:string,value:string,update:(value:string)=>void,type='text',disabled=workflowRunning.value){
+  return h('label',{class:'wf-field'},[label,h('input',{type,value,disabled,onInput:(e:Event)=>update((e.target as HTMLInputElement).value)})])
 }
 function renderWorkflowStep(step:WorkflowStep):any{
   const controls=h('div',{class:'wf-actions'},[
@@ -240,8 +324,37 @@ function renderWorkflowStep(step:WorkflowStep):any{
   ])
   const children:any[]=[]
   if(step.type==='action'){
-    children.push(select('操作',step.op,{read:'读取',click:'点击',input:'输入',wait:'等待'},v=>patchWorkflowStep(step.id,item=>{if(item.type==='action') item.op=v}),workflowRunning.value))
+    const args=step.args??{}
+    const defaults:Record<WorkflowActionOp,Record<string,unknown>>={read:{},click:{text:'',role:'Text'},input:{text:''},wait:{timeoutMs:1000}}
+    const setArg=(key:string,value:unknown)=>patchWorkflowStep(step.id,item=>{
+      if(item.type!=='action') return
+      const next={...(item.args??{})}
+      if(value===undefined) delete next[key]
+      else next[key]=value
+      item.args=next
+    })
+    children.push(select('操作',step.op,{read:'读取',click:'点击',input:'输入',wait:'等待'},v=>patchWorkflowStep(step.id,item=>{
+      if(item.type!=='action') return
+      item.op=v as WorkflowActionOp
+      item.args=structuredClone(defaults[item.op])
+    }),workflowRunning.value))
     children.push(workflowField('保存变量',step.saveAs??'',value=>patchWorkflowStep(step.id,item=>{if(item.type==='action') item.saveAs=value.trim()||undefined})))
+    if(step.op==='click'){
+      children.push(h('div',{class:'wf-row'},[
+        workflowField('目标文字',typeof args.text==='string'?args.text:'',value=>setArg('text',value)),
+        select('控件角色',typeof args.role==='string'?args.role:'Text',{Text:'文本',Button:'按钮',Edit:'输入框',Hyperlink:'链接',ListItem:'列表项',MenuItem:'菜单项',TabItem:'标签页'},value=>setArg('role',value),workflowRunning.value)
+      ]))
+    }else if(step.op==='input'){
+      children.push(h('div',{class:'wf-row'},[
+        workflowField('输入内容',typeof args.text==='string'?args.text:'',value=>setArg('text',value)),
+        workflowField('输入框标识文字（可选）',typeof args.field==='string'?args.field:'',value=>setArg('field',value.trim()?value:undefined))
+      ]))
+    }else if(step.op==='wait'){
+      children.push(workflowField('等待毫秒（0–60000）',String(typeof args.timeoutMs==='number'?args.timeoutMs:1000),value=>{
+        const number=Number(value)
+        setArg('timeoutMs',value.trim()!==''&&Number.isFinite(number)?number:value)
+      },'number'))
+    }
   }else if(step.type==='model'){
     children.push(workflowField('提示词',step.prompt,value=>patchWorkflowStep(step.id,item=>{if(item.type==='model') item.prompt=value})))
     children.push(workflowField('保存变量',step.saveAs??'',value=>patchWorkflowStep(step.id,item=>{if(item.type==='model') item.saveAs=value.trim()||undefined})))
@@ -424,12 +537,28 @@ createApp({setup(){
     void refreshHistory()
     void refreshModelCalls()
   })
+  api.onWorkflow(event=>{
+    if(event.kind==='log'){workflowLog(event.message); return}
+    workflowRunning.value=false
+    workflowConfirmed.value=false
+    if(event.kind==='result'){
+      workflowLiveResult.value=event.result
+      workflowLog(`完成 · 步骤 ${event.result.steps} · 模型调用 ${event.result.modelCalls} 次`)
+    }else if(event.control==='stopped'){
+      workflowLog('流程已停止')
+    }else{
+      workflowLiveError.value=event.message
+      workflowLog(`失败：${event.message}`)
+    }
+    void refreshModelCalls()
+  })
   api.status().then(v=>models.value=v)
   void refreshHistory()
   void refreshModelCalls()
+  void refreshWorkflows()
   api.businesses().then(list=>{
     catalog.value=list
-    if(list.length) choose(list[0].id)
+    if(list.length) choose((list.find(entry=>entry.id==='zhongtong')??list[0]).id)
     else state.value='暂无可用业务'
   }).catch(()=>state.value='业务加载失败')
   return ()=>{
@@ -535,7 +664,7 @@ createApp({setup(){
       h('main',[
         h('header',[h('h2',entry.label),h('b',state.value),h('small','本地只读 / 不上传'),...(entry.loginReset?[button('清除登录态',clearLogin,busy||!!checking.value)]:[]),button(workflowOpen.value?'返回工作台':'流程编排',()=>{workflowOpen.value=!workflowOpen.value})]),
         ...(workflowOpen.value?[h('section',{class:'workflow'},[
-          h('h3','可视化流程编排 · 离线试运行'),
+          h('h3',`可视化流程编排 · 离线试运行 · ${workflowMode.value==='read'?'真实运行（只读）':'真实运行（操作）'}`),
           h('div',{class:'wf-toolbar'},[
             select('示例模板',workflowTemplate.value,{demo:'示例：查件流程',empty:'空白流程'},chooseWorkflowTemplate,workflowRunning.value),
             select('新增步骤类型',workflowType.value,{action:'固定操作',condition:'条件判断',loop:'循环',model:'模型调用'},v=>workflowType.value=v as WorkflowStepType,workflowRunning.value),
@@ -543,17 +672,52 @@ createApp({setup(){
             button('清空',()=>editWorkflow(steps=>{steps.splice(0,steps.length)}),workflowRunning.value),
             button(workflowRunning.value?'试运行中…':'离线试运行',runOfflineWorkflow,workflowRunning.value,'primary')
           ]),
+          h('div',{class:'wf-toolbar'},[
+            select('运行模式',workflowMode.value,{read:'只读模式',operate:'操作模式'},v=>{
+              workflowMode.value=v as 'read'|'operate'
+              workflowConfirmed.value=false
+              workflowLiveError.value=''
+            },workflowRunning.value),
+            button(workflowRunning.value?'运行中…':(workflowMode.value==='read'?'真实运行（只读）':'真实运行（操作）'),runRealWorkflow,workflowRunning.value||(workflowMode.value==='operate'&&!workflowConfirmed.value),'primary'),
+            workflowRunning.value?button('停止编排',stopWorkflow,false):null,
+            ...(workflowMode.value==='operate'?[
+              h('label',{class:'check'},[
+                h('input',{type:'checkbox',checked:workflowConfirmed.value,disabled:workflowRunning.value,onChange:(e:Event)=>{workflowConfirmed.value=(e.target as HTMLInputElement).checked}}),
+                '已确认当前目标窗口与将执行的点击/输入步骤'
+              ])
+            ]:[])
+          ]),
+          h('div',{class:'wf-toolbar'},[
+            h('label',['流程名称',h('input',{type:'text',value:workflowName.value,placeholder:'1–40 个字符',disabled:workflowRunning.value,onInput:(e:Event)=>{workflowName.value=(e.target as HTMLInputElement).value}})]),
+            button('保存流程',saveWorkflow,workflowRunning.value),
+            h('label',['已保存流程',h('select',{value:workflowSelected.value,disabled:workflowRunning.value||!workflowSaved.value.length,onChange:(e:Event)=>{workflowSelected.value=(e.target as HTMLSelectElement).value}},workflowSaved.value.length?workflowSaved.value.map(item=>h('option',{value:item.name},`${item.name} · ${item.updatedAt.slice(0,16).replace('T',' ')}`)):[h('option',{value:''},'暂无已保存流程')])]),
+            button('加载流程',loadWorkflow,workflowRunning.value||!workflowSelected.value),
+            button('删除已保存',deleteWorkflow,workflowRunning.value||!workflowSelected.value)
+          ]),
           h('div',{class:'wf-body'},[
             h('div',{class:'wf-tree'},workflowSteps.value.length?workflowSteps.value.map(step=>renderWorkflowStep(step)):[h('small','空白流程，选择步骤类型后点击“+ 添加到根”')]),
-            h('div',{class:'wf-result'},[
-              h('h4','离线试运行结果'),
-              h('small','示例操作与示例模型在本地返回，不访问真实设备、不调用真实模型'),
-              workflowError.value?h('article','试运行失败：'+workflowError.value):null,
-              workflowResult.value?[
-                h('div',`完成 · 步骤 ${workflowResult.value.steps} · 模型调用 ${workflowResult.value.modelCalls} 次 · 不调用真实模型`),
-                h('div',{class:'history'},Object.entries(workflowResult.value.variables).map(([key,value])=>h('div',`${key} = ${typeof value==='string'?value:JSON.stringify(value)}`))),
-                h('div',{class:'history'},workflowResult.value.logs.map((line,index)=>h('div',{key:index},line)))
-              ]:[h('small','点击“离线试运行”仅执行本地示例')]
+            h('div',{class:'wf-side'},[
+              h('div',{class:'wf-result'},[
+                h('h4','离线试运行结果'),
+                h('small','示例操作与示例模型在本地返回，不访问真实设备、不调用真实模型'),
+                workflowError.value?h('article','试运行失败：'+workflowError.value):null,
+                workflowResult.value?[
+                  h('div',`完成 · 步骤 ${workflowResult.value.steps} · 模型调用 ${workflowResult.value.modelCalls} 次 · 不调用真实模型`),
+                  h('div',{class:'history'},Object.entries(workflowResult.value.variables).map(([key,value])=>h('div',`${key} = ${typeof value==='string'?value:JSON.stringify(value)}`))),
+                  h('div',{class:'history'},workflowResult.value.logs.map((line,index)=>h('div',{key:index},line)))
+                ]:[h('small','点击“离线试运行”仅执行本地示例')]
+              ]),
+              h('div',{class:'wf-live'},[
+                h('h4','真实运行结果'),
+                h('small','只读模式仅绑定目标窗口并读取；操作模式需确认当前窗口与步骤后再执行'),
+                workflowLiveError.value?h('article','真实运行失败：'+workflowLiveError.value):null,
+                workflowLiveResult.value?[
+                  h('div',`完成 · 步骤 ${workflowLiveResult.value.steps} · 模型调用 ${workflowLiveResult.value.modelCalls} 次`),
+                  h('div',{class:'history'},Object.entries(workflowLiveResult.value.variables).map(([key,value])=>h('div',{key},`${key} = ${typeof value==='string'?value:JSON.stringify(value)}`))),
+                  h('div',{class:'history'},workflowLiveResult.value.logs.map((line,index)=>h('div',{key:index},line)))
+                ]:h('small',workflowRunning.value?'真实流程运行中…':'尚未执行真实流程'),
+                workflowLiveLogs.value.length?h('div',{class:'history'},workflowLiveLogs.value.map((line,index)=>h('div',{key:index},line))):null
+              ])
             ])
           ])
         ])]:[

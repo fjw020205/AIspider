@@ -66,6 +66,50 @@ export async function checkModel(name:string,providedKey?:string,onSuccess?:()=>
   }
 }
 
+export async function workflowModel(prompt:string,service:'Dify'|'DeepSeek',providedKey?:string){
+  if(service!=='Dify'&&service!=='DeepSeek') throw Error('未知服务')
+  if(typeof prompt!=='string'||!prompt.trim()) throw Error('模型提示词为空')
+  if(prompt.length>4000) throw Error('模型提示词过长')
+  const dify=service==='Dify'
+  const rawKey=providedKey!==undefined?providedKey:(dify?process.env.DIFY_API_KEY:process.env.DEEPSEEK_API_KEY)
+  const key=(rawKey??'').trim()
+  if(!key) throw Error(`未配置 ${service} 密钥`)
+  const endpoint=dify?'https://api.dify.ai/v1/workflows/run':'https://api.deepseek.com/chat/completions'
+  const start=Date.now()
+  let output:unknown
+  let tokens:number|undefined
+  let logged=false
+  const record=(status:'ok'|'blocked'|'error',extra:{issue?:string;error?:string}={})=>{
+    writeModelLog({service,operation:'workflow',appType:dify?'workflow':'chat',endpoint,input:prompt,
+      output:typeof output==='string'?output:undefined,durationMs:Date.now()-start,tokens,status,...extra})
+    logged=true
+  }
+  try{
+    const data=dify?await post('https://api.dify.ai/v1',key,'/workflows/run',{
+      inputs:{kefuinput:prompt},user:'aispider-workflow',response_mode:'blocking'
+    }):await post('https://api.deepseek.com',key,'/chat/completions',{
+      model:'deepseek-flash',messages:[{role:'user',content:prompt}],stream:false,thinking:{type:'disabled'}
+    })
+    const message=data?.choices?.[0]?.message
+    if(data?.error||(!dify&&(!message||typeof message!=='object'||Array.isArray(message)))) throw new OutputError('服务响应异常')
+    output=dify?workflowOutput(data):message.content
+    const usage=dify?data?.data?.total_tokens:data?.usage?.total_tokens
+    tokens=Number.isSafeInteger(usage)?usage:undefined
+    const issue=outputIssue(output)
+    if(issue){
+      record('blocked',{issue})
+      throw Error(`模型调用失败：${issue}`)
+    }
+    record('ok')
+    return (output as string).trim()
+  }catch(e){
+    if(logged) throw e
+    const reason=failureReason(e)
+    record('error',{error:reason})
+    throw Error(`模型调用失败：${reason}`)
+  }
+}
+
 function failureReason(e:unknown){
   if(e instanceof Error && e.name==='TimeoutError') return '超时'
   if(e instanceof SyntaxError) return '响应非 JSON'

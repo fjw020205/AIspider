@@ -4,7 +4,15 @@ import type {apps} from './apps.ts'
 import type {Snapshot} from '../src/loop.ts'
 import type {TaskRecord} from '../src/taskStore.ts'
 import type {ModelCallRow,ModelCallSummary} from '../src/modelLog.ts'
+import type {WorkflowResult,WorkflowStep} from '../src/workflow.ts'
+import type {SavedWorkflow} from '../src/workflowStore.ts'
 export type ModelCallMonitor={rows:ModelCallRow[],summary:ModelCallSummary}
+export type WorkflowConfig={steps:WorkflowStep[],mode:'read'|'operate',confirmed:boolean}
+export type WorkflowEvent=
+  |{kind:'log',message:string}
+  |{kind:'result',result:WorkflowResult,control:string}
+  |{kind:'error',message:string,control:string}
+export type SavedWorkflowSummary={name:string,updatedAt:string}
 export type FlowConfig={goal:string,order?:string,method:Method,maxTurns:number,timeoutMs:number,resumeFrom?:string,confirmed?:boolean}
 export type FlowEvent=
   |{kind:'log',message:string}
@@ -24,6 +32,12 @@ const api={
   modelCalls:():Promise<ModelCallMonitor>=>ipcRenderer.invoke('desk','modelCalls'),
   flowStart:(name:Target,config:FlowConfig):Promise<boolean>=>ipcRenderer.invoke('desk','flowStart',name,'auto',config),
   flowControl:(name:Target,action:'pause'|'resume'|'stop'|'takeover'):Promise<string>=>ipcRenderer.invoke('desk','flowControl',name,action),
+  onWorkflow:(listen:(event:WorkflowEvent)=>void)=>{ipcRenderer.on('workflow',(_,event:WorkflowEvent)=>listen(event))},
+  workflowList:():Promise<SavedWorkflowSummary[]>=>ipcRenderer.invoke('desk','workflowList'),
+  workflowLoad:(name:string):Promise<SavedWorkflow>=>ipcRenderer.invoke('desk','workflowLoad',null,null,{name}),
+  workflowSave:(name:string,steps:WorkflowStep[]):Promise<{saved:SavedWorkflowSummary,list:SavedWorkflowSummary[]}>=>ipcRenderer.invoke('desk','workflowSave',null,null,{name,steps}),
+  workflowDelete:(name:string):Promise<SavedWorkflowSummary[]>=>ipcRenderer.invoke('desk','workflowDelete',null,null,{name}),
+  workflowRun:(name:Target,method:Method,config:WorkflowConfig):Promise<boolean>=>ipcRenderer.invoke('desk','workflowRun',name,method,config),
   stop:(name:Target):Promise<boolean>=>ipcRenderer.invoke('desk','stop',name),
   check:(name:string):Promise<string>=>ipcRenderer.invoke('desk','check',name),
   clearLogin:(name:Target):Promise<boolean>=>ipcRenderer.invoke('desk','clearLogin',name),

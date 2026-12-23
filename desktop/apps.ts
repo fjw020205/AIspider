@@ -14,6 +14,7 @@ export type FlowProfile={
 }
 export type Business={
   id:string,label:string,hint:string,area:[number,number,number,number]
+  actArea?:[number,number,number,number]
   countdown?:number,returnFocus?:boolean,notice?:string,review?:boolean,capture?:CaptureProfile,flow?:FlowProfile
   bind:(driver:Driver,log:(text:string)=>void,policy:'reuse-only'|'start')=>Promise<void>
   sender:(item:Item)=>string
@@ -30,7 +31,7 @@ export function registry(entries:Business[]){
       return entry
     },
     list(){
-      return entries.map(({bind,sender,clearLogin,simulation,flow,...info})=>{
+      return entries.map(({bind,sender,clearLogin,simulation,flow,actArea,...info})=>{
         const {run,...flowConfig}=flow??{} as FlowProfile
         return {
           ...info,
@@ -45,7 +46,7 @@ export function registry(entries:Business[]){
 export const builtins:Business[]=[
   {id:'notepad',label:'Windows 记事本',hint:'开始或继续后，5 秒内切换前台',countdown:5,area:[0,.16,1,.93],
     async bind(driver){await driver.call('bind',{target:{title:'记事本|Notepad',className:'Notepad'}})},sender:()=> '正文'},
-  {id:'zhongtong',label:'中通客服',hint:'优先复用标签和浏览器登录态 · 无可用页面时自动进入官网客服',returnFocus:true,area:[.2,.22,.97,.74],
+  {id:'zhongtong',label:'中通客服',hint:'优先复用标签和浏览器登录态 · 无可用页面时自动进入官网客服',returnFocus:true,area:[.2,.22,.97,.74],actArea:[.2,.74,.98,1],
     review:true,capture:{bubbles:true,dialogueOnly:true,excludeSuggestions:true,filterSuggestions:true,mergeBubbles:true},
     flow:{order:true,goalLabel:'咨询目标',goalPlaceholder:'例如：查询网点电话',orderLabel:'快递单号（可选）',orderPlaceholder:'仅查件任务填写',
       confirmLabel:'我已核对当前客服页面与对话',confirmError:'请先核对当前客服页面与对话，再继续历史任务',preview:true,run:runFlowTarget},
