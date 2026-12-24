@@ -1,3 +1,21 @@
+# AIspider｜T2 + M｜开发第73轮：登录态快照 DPAPI 加密与旧文件迁移（D30-1）
+
+## 范围
+- `python/login_state.py`：Windows 下登录态快照改用当前用户 DPAPI（CryptProtectData/CryptUnprotectData）加密后写入 `{"version":2,"encrypted":"dpapi","data":"<base64>"}` 信封，仍原子写并收紧权限；读取时识别信封解密，旧明文快照仍可读取并在读取成功后原地加密迁移；损坏或无法解密的快照按读取失败处理、不回落明文、不输出任何快照值；新增 `read_login_snapshot(path)` 供内部与测试读取解密后的载荷；非 Windows 保持原明文行为。
+- `tests/test_login_state.py`：原读取断言改用 `read_login_snapshot`；新增加密后文件不含明文 cookie/令牌、旧明文自动迁移、篡改密文报错、保存摘要含加密标记用例。
+
+## 不做
+- 不改变快照路径、cookie/存储筛选范围、权限收紧方式与日志脱敏规则；不加密浏览器 profile 目录本身；不做跨用户/跨机器迁移；不改登录、扫码等待与恢复流程；不新增第三方依赖。
+
+## 验收
+- 先红后绿：`.\.venv\Scripts\python.exe -B -m unittest discover -s tests -p "test_login_state.py"` 在实现前因缺少加密/`read_login_snapshot` 失败；实现后 Python 全量 81 项通过。
+- 变异反向验证：临时让保存写回明文 → 加密断言失败；恢复后通过。
+- 真实兼容：读取本机现有 `%LOCALAPPDATA%\AIspider\zhongtong\login-state.json` 能解密并统计 cookie 数量与关键 cookie 布尔值，迁移后文件不再含明文 cookie 名/值，日志不出现任何值；随后真实冷启动/只读恢复验证一次（不发送消息）。
+- 回归：Node 163 pass、Python 81 OK、`npm.cmd run build` 退出 0、`npm.cmd run desktop:smoke` PASS 19、`ops:check` 提交后 `PASS 7 / SKIP 0`。
+
+## 欠债
+- 快照仅当前 Windows 用户可解密，复制到其他用户/机器无效；官网 cookie/安全策略变化仍可能失效；不加密浏览器 profile；真实崩溃续跑与人工时段闭环仍未复验。
+
 # AIspider｜T2 + M｜开发第72轮：重启后恢复监控、对话与流程结果（D38-1 剩余部分）
 
 ## 范围

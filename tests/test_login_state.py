@@ -75,7 +75,58 @@ class LoginStateTests(unittest.TestCase):
         self.state = Path(folder.name) / 'login-state.json'
 
     def snapshot(self):
-        return json.loads(self.state.read_text(encoding='utf-8'))
+        return ls.read_login_snapshot(self.state)
+
+    def test_snapshot_is_encrypted_with_dpapi_and_hides_values(self):
+        token = {'name': 'OFFICIAL_TOKEN', 'value': 'SECRET-TOKEN-VALUE', 'domain': '.zto.com', 'path': '/',
+                 'expires': -1, 'httpOnly': True, 'secure': True}
+        ctx = FakeCtx(cookies=[token], pages=[FakePage('https://www.zto.com', {'k': 'SECRET-LOCAL'})])
+        logs = []
+        result = ls.save_login_state(ctx, self.state, log=logs.append)
+        self.assertTrue(result['ok'])
+        self.assertTrue(result.get('encrypted'))
+        raw = self.state.read_text(encoding='utf-8')
+        envelope = json.loads(raw)
+        self.assertEqual(envelope.get('encrypted'), 'dpapi')
+        self.assertEqual(envelope.get('version'), 2)
+        for secret in ('SECRET-TOKEN-VALUE', 'OFFICIAL_TOKEN', 'SECRET-LOCAL', '.zto.com'):
+            self.assertNotIn(secret, raw)
+        loaded = ls.load_login_state(FakeCtx(), self.state, log=lambda _: None)
+        self.assertTrue(loaded['ok'])
+        self.assertEqual(self.snapshot()['cookies'][0]['name'], 'OFFICIAL_TOKEN')
+        self.assertEqual(self.snapshot()['local_storage'], {'https://www.zto.com': {'k': 'SECRET-LOCAL'}})
+        self.assertNotIn('SECRET-TOKEN-VALUE', '\n'.join(logs))
+
+    def test_legacy_plaintext_snapshot_loads_and_migrates_to_encrypted(self):
+        self.state.write_text(json.dumps({
+            'cookies': [{'name': 'OFFICIAL_TOKEN', 'value': 'SECRET-LEGACY', 'domain': '.zto.com', 'path': '/', 'expires': -1}],
+            'local_storage': {'https://www.zto.com': {'k': 'SECRET-LOCAL'}},
+        }), encoding='utf-8')
+        logs = []
+        result = ls.load_login_state(FakeCtx(), self.state, log=logs.append)
+        self.assertTrue(result['ok'])
+        self.assertEqual(result['restored_cookie_count'], 1)
+        raw = self.state.read_text(encoding='utf-8')
+        self.assertEqual(json.loads(raw).get('encrypted'), 'dpapi')
+        self.assertNotIn('SECRET-LEGACY', raw)
+        self.assertNotIn('SECRET-LOCAL', raw)
+        self.assertIn('已加密迁移', '\n'.join(logs))
+        self.assertNotIn('SECRET-LEGACY', '\n'.join(logs))
+        again = ls.load_login_state(FakeCtx(), self.state, log=lambda _: None)
+        self.assertTrue(again['ok'])
+        self.assertEqual(again['restored_cookie_count'], 1)
+
+    def test_tampered_encrypted_snapshot_fails_without_plaintext_fallback(self):
+        token = {'name': 'OFFICIAL_TOKEN', 'value': 'SECRET-TOKEN-VALUE', 'domain': '.zto.com', 'path': '/', 'expires': -1}
+        self.assertTrue(ls.save_login_state(FakeCtx(cookies=[token]), self.state, log=lambda _: None)['ok'])
+        envelope = json.loads(self.state.read_text(encoding='utf-8'))
+        envelope['data'] = 'AAAA' + envelope['data'][4:]
+        self.state.write_text(json.dumps(envelope), encoding='utf-8')
+        logs = []
+        result = ls.load_login_state(FakeCtx(), self.state, log=logs.append)
+        self.assertFalse(result['ok'])
+        self.assertIn('读取登录状态快照失败', logs[-1])
+        self.assertNotIn('SECRET-TOKEN-VALUE', '\n'.join(logs))
 
     def test_save_filters_domains_keeps_session_cookie_and_redacts_log(self):
         token = {'name': 'OFFICIAL_TOKEN', 'value': 'SECRET-TOKEN-VALUE', 'domain': '.zto.com', 'path': '/',
@@ -315,7 +366,7 @@ class LoginStateTests(unittest.TestCase):
             try:
                 driver.verify_login()
                 self.assertTrue(state.exists(), 'verify_login 返回前必须已完成首次登录快照写入')
-                saved = json.loads(state.read_text(encoding='utf-8'))
+                saved = ls.read_login_snapshot(state)
                 self.assertEqual(saved['cookies'][0]['name'], 'OFFICIAL_TOKEN')
             finally:
                 driver.close()

@@ -374,6 +374,88 @@ def _restrict_permissions(path, emit):
         emit(f"登录状态文件权限收紧失败：{exc}")
 
 
+def _dpapi_call(data, protect):
+    """调用当前用户 DPAPI 加/解密；失败抛错，不回落明文。"""
+    import ctypes
+    from ctypes import wintypes
+
+    class _Blob(ctypes.Structure):
+        _fields_ = [("cbData", wintypes.DWORD), ("pbData", ctypes.POINTER(ctypes.c_char))]
+
+    crypt32 = ctypes.windll.crypt32
+    kernel32 = ctypes.windll.kernel32
+    kernel32.LocalFree.argtypes = [ctypes.c_void_p]
+    kernel32.LocalFree.restype = ctypes.c_void_p
+    buf = ctypes.create_string_buffer(data, len(data))
+    blob_in = _Blob(len(data), ctypes.cast(buf, ctypes.POINTER(ctypes.c_char)))
+    blob_out = _Blob()
+    func = crypt32.CryptProtectData if protect else crypt32.CryptUnprotectData
+    func.restype = wintypes.BOOL
+    ok = func(ctypes.byref(blob_in), None, None, None, None, 0, ctypes.byref(blob_out))
+    if not ok:
+        raise OSError(f"DPAPI {'加密' if protect else '解密'}失败：{ctypes.GetLastError()}")
+    try:
+        return ctypes.string_at(blob_out.pbData, blob_out.cbData)
+    finally:
+        kernel32.LocalFree(blob_out.pbData)
+
+
+def _write_snapshot(state_path, payload, log):
+    """原子写快照；Windows 下用 DPAPI 加密为信封格式，非 Windows 保持明文。"""
+    state_path = Path(state_path)
+    state_path.parent.mkdir(parents=True, exist_ok=True)
+    raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    if os.name == "nt":
+        content = json.dumps(
+            {
+                "version": 2,
+                "encrypted": "dpapi",
+                "data": base64.b64encode(_dpapi_call(raw, True)).decode("ascii"),
+            },
+            ensure_ascii=False,
+        )
+    else:
+        content = raw.decode("utf-8")
+    temp = state_path.with_name(state_path.name + ".tmp")
+    try:
+        with open(temp, "w", encoding="utf-8") as handle:
+            handle.write(content)
+            handle.flush()
+            os.fsync(handle.fileno())
+        _restrict_permissions(temp, log)
+        os.replace(temp, state_path)
+    except Exception:
+        try:
+            temp.unlink()
+        except OSError:
+            pass
+        raise
+
+
+def _decode_snapshot_text(text):
+    """解析快照文本，返回 (载荷, 是否加密信封)。"""
+    data = json.loads(text)
+    if not isinstance(data, dict):
+        raise ValueError("快照格式不是对象")
+    if data.get("encrypted") == "dpapi":
+        if os.name != "nt":
+            raise ValueError("当前系统不支持解密登录态快照")
+        encoded = data.get("data")
+        if not isinstance(encoded, str) or not encoded:
+            raise ValueError("加密快照缺少数据")
+        payload = json.loads(_dpapi_call(base64.b64decode(encoded, validate=True), False).decode("utf-8"))
+        if not isinstance(payload, dict):
+            raise ValueError("快照格式不是对象")
+        return payload, True
+    return data, False
+
+
+def read_login_snapshot(state_path):
+    """读取并解密登录态快照载荷（不写日志、不输出值）。"""
+    payload, _ = _decode_snapshot_text(Path(state_path).read_text(encoding="utf-8"))
+    return payload
+
+
 def save_login_state(
     ctx,
     state_path,
@@ -425,21 +507,10 @@ def save_login_state(
         "session_storage": session_storage,
     }
     state_path = Path(state_path)
-    state_path.parent.mkdir(parents=True, exist_ok=True)
-    temp = state_path.with_name(state_path.name + ".tmp")
     try:
-        with open(temp, "w", encoding="utf-8") as handle:
-            json.dump(payload, handle, ensure_ascii=False)
-            handle.flush()
-            os.fsync(handle.fileno())
-        _restrict_permissions(temp, log)
-        os.replace(temp, state_path)
+        _write_snapshot(state_path, payload, log)
     except Exception as exc:  # noqa: BLE001
         log(f"写入登录状态失败（{state_path}）：{exc}")
-        try:
-            temp.unlink()
-        except OSError:
-            pass
         return {"ok": False, "error": str(exc)}
 
     domains = sorted({c.get("domain") or "" for c in cookies})
@@ -447,6 +518,7 @@ def save_login_state(
     summary = {
         "ok": True,
         "path": str(state_path),
+        "encrypted": os.name == "nt",
         "cookie_count": len(cookies),
         "domains": domains,
         "critical_found": [name for name, found in booleans.items() if found],
@@ -478,12 +550,16 @@ def load_login_state(
         return {"ok": True, "skipped": "snapshot not found"}
 
     try:
-        data = json.loads(state_path.read_text(encoding="utf-8"))
-        if not isinstance(data, dict):
-            raise ValueError("快照格式不是对象")
+        data, encrypted = _decode_snapshot_text(state_path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
         log(f"读取登录状态快照失败：{exc}")
         return {"ok": False, "error": str(exc)}
+    if not encrypted and os.name == "nt":
+        try:
+            _write_snapshot(state_path, data, log)
+            log("旧登录状态快照明文已加密迁移")
+        except Exception as exc:  # noqa: BLE001
+            log(f"旧登录状态快照加密迁移失败：{exc}")
 
     cookies = [c for c in data.get("cookies", []) if domain_matches(c.get("domain"), domain_filter)]
     restored_count = 0
