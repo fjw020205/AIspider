@@ -65,6 +65,7 @@ aside .monitor-metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr)
 aside .metric{padding:7px 8px;border:1px solid #27445d;border-radius:8px;background:#0e263c;color:#d6e5f3;font-size:10.5px;line-height:1.4;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 aside .metric.total{grid-column:1/-1;background:linear-gradient(135deg,#12384d,#0f2c42);color:#e8f4fc;font-weight:600;border-color:#2b5169}
 aside .metric.ok{color:#84e6d3}aside .metric.blocked{color:#f0ca89}aside .metric.error{color:#f3a2ac}aside .metric.tokens{color:#a9c8f2}aside .metric.cost{color:#8fe8d7}aside .metric.duration{color:#c2d6e8}
+aside .history-actions{margin-top:6px}
 aside .monitor-actions{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-top:8px}
 aside .monitor-actions button{padding:6px 4px;font-size:10.5px}
 aside .monitor-list{margin-top:8px;display:flex;flex-direction:column;gap:6px;max-height:340px;overflow:auto;padding-right:2px;scrollbar-width:thin;scrollbar-color:#34536d transparent}

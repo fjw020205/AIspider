@@ -31,6 +31,7 @@ const api={
   start:(name:Target,method:Method):Promise<Frame>=>ipcRenderer.invoke('desk','start',name,method),
   next:():Promise<Frame>=>ipcRenderer.invoke('desk','next'),
   history:():Promise<TaskRecord[]>=>ipcRenderer.invoke('desk','history'),
+  historyClear:():Promise<boolean>=>ipcRenderer.invoke('desk','historyClear'),
   modelCalls:():Promise<ModelCallMonitor>=>ipcRenderer.invoke('desk','modelCalls'),
   modelExport:():Promise<ModelCallExport>=>ipcRenderer.invoke('desk','modelExport'),
   modelSanitize:():Promise<ModelCallSanitize>=>ipcRenderer.invoke('desk','modelSanitize'),

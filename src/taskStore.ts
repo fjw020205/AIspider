@@ -82,5 +82,9 @@ export function createTaskStore(file: string) {
     if (changed) write(next)
     return list()
   }
-  return {list, save, get, recoverInterrupted}
+  const clear = () => {
+    if (!read().length) return false
+    return write([])
+  }
+  return {list, save, get, recoverInterrupted, clear}
 }

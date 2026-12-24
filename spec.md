@@ -1,3 +1,23 @@
+# AIspider｜T2 + M｜开发第71轮：历史任务清理入口（D43-1 本地部分）
+
+## 范围
+- `src/taskStore.ts`：新增 `clear()`，存在有效历史记录时原子写入空数组并返回 true，无记录或文件不可读时返回 false；不影响保存上限、倒序读取与断点恢复。
+- `desktop/main.ts`：新增 `historyClear` 处理器，任务运行中或检测中拒绝并提示「任务运行中，暂不可清空历史任务」，否则调用 `tasks.clear()`。
+- `desktop/preload.ts`/`desktop/ui.ts`/`desktop/style.css`：历史任务区新增「清空历史」按钮（无历史时禁用），需二次点击确认（首次点击仅改文案为「再点确认清空历史」，不删除），二次点击后清空并写日志「历史任务已清空」或「没有可清空的历史任务」，刷新历史区、取消「我已核对」勾选；切换业务时重置确认状态。
+- `tests/task-store.test.ts`：新增清空用例；`desktop/main.ts` 冒烟在历史异常详情检查后验证首点不执行、二次清空后历史区显示「暂无历史任务」且冒烟任务文件为空数组。
+
+## 不做
+- 不做历史任务跨机器迁移或加密；不自动清理；不改断点恢复、任务保存上限与模型调用记录；不改真实中通发送与登录逻辑。
+
+## 验收
+- 先红后绿：`node --test tests/task-store.test.ts` 在实现前因 `store.clear is not a function` 失败；实现后通过，全量 `npm.cmd test` 162 pass / 0 fail。
+- 变异反向验证：临时让 `clear()` 不写文件直接返回 true → 用例失败；恢复后通过。
+- 冒烟：`npm.cmd run desktop:smoke` 通过，新增断言覆盖首点仅改文案且记录仍在、二次清空后 `window.desk.history()` 为空、界面「暂无历史任务」、日志「历史任务已清空」、冒烟任务文件内容为空数组。
+- 回归：Node 162 pass、Python 78 OK、`npm.cmd run build` 退出 0、`npm.cmd run desktop:smoke` PASS 18、`ops:check` 提交后 `PASS 7 / SKIP 0`。
+
+## 欠债
+- 真实中通页「崩溃→重启→核对→继续」复验仍需真实会话与人工核对；历史任务仍仅本机 JSON、不跨机器迁移、不加密；清空不可恢复且不自动清理。
+
 # AIspider｜T2 + M｜开发第70轮：中通对话读取布局安全守卫（D33-1）
 
 ## 范围

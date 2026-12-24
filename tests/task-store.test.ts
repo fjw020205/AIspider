@@ -90,6 +90,27 @@ test('异常退出：重启后将运行中任务标记为异常退出并写回�
   }
 })
 
+test('历史任务清空：删除全部记录并保持可继续写入，空或坏文件返回 false', () => {
+  const {file, dir} = tempFile()
+  try {
+    const store = createTaskStore(file)
+    assert.equal(store.clear(), false)
+    assert.equal(store.save(makeRecord('task-01')), true)
+    assert.equal(store.save(makeRecord('task-02')), true)
+    assert.equal(store.list().length, 2)
+    assert.equal(store.clear(), true)
+    assert.deepEqual(createTaskStore(file).list(), [])
+    assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), [])
+    assert.equal(store.clear(), false)
+    assert.equal(store.save(makeRecord('task-03')), true)
+    assert.equal(createTaskStore(file).list()[0].id, 'task-03')
+    writeFileSync(file, '{broken', 'utf8')
+    assert.equal(store.clear(), false)
+  } finally {
+    rmSync(dir, {recursive: true, force: true})
+  }
+})
+
 test('断点恢复：不重复开场、延续已发送与轮次，继续等待客服回复并输出断点快照', async () => {
   const {port} = scripted(['查询网点号码可点击下方蓝色按钮入口输入您需要查询地区的详细地址进行查询哦~ 【查询网点入口】'])
   const snapshots: FlowState[] = []

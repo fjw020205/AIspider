@@ -44,7 +44,7 @@ const flowGoal=ref(''), flowOrder=ref(''), flowTurns=ref('8'), flowTimeout=ref('
 const flowActive=ref(false), flowPaused=ref(false)
 const flowPhase=ref(''), flowSteps=ref<string[]>([]), flowRows=shallowRef<{side:string,text:string}[]>([])
 const flowResult=shallowRef<{status:string,reason:string,transferAttempts:number,transferConfirmed:boolean,modelCalls:number,sent?:string[],issue?:string,guide?:string}|undefined>()
-const history=shallowRef<TaskRecord[]>([]), historyId=ref(''), flowChecked=ref(false)
+const history=shallowRef<TaskRecord[]>([]), historyId=ref(''), flowChecked=ref(false), historyConfirm=ref(false)
 const historyLabel:Record<string,string>={running:'运行中',done:'已完成',manual:'待人工接管',stopped:'已停止',error:'异常中断',interrupted:'异常退出 · 待核对'}
 const canResume=(item?:TaskRecord)=>!!item?.checkpoint&&['interrupted','manual','stopped','error'].includes(item.status)
 const selectedHistory=()=>history.value.find(item=>item.id===historyId.value)
@@ -61,6 +61,16 @@ const modelCalls=shallowRef<{rows:ModelCallRow[],summary:ModelCallSummary}>({
 })
 async function refreshModelCalls(){
   try {modelCalls.value=await api.modelCalls()} catch {/* 监控暂不可用，不阻断主流程 */}
+}
+async function clearHistory(){
+  if(!historyConfirm.value){historyConfirm.value=true; return}
+  historyConfirm.value=false
+  try{
+    const removed=await api.historyClear()
+    log(removed?'历史任务已清空':'没有可清空的历史任务')
+  }catch{log('清空历史任务失败')}
+  flowChecked.value=false
+  await refreshHistory()
 }
 const modelConfirm=ref<''|'sanitize'|'clear'>('')
 async function exportModelLog(){
@@ -119,6 +129,7 @@ function choose(id:string){
   flowPaused.value=false
   flowResult.value=undefined
   flowChecked.value=false
+  historyConfirm.value=false
   modelConfirm.value=''
   resetMonitor()
   const entry=current()
@@ -641,6 +652,9 @@ createApp({setup(){
         button('开始流程',startFlow,busy||!!checking.value,'primary'),
         h('h4','历史任务与断点恢复'),
         histList.length?select('历史任务',historyId.value,Object.fromEntries(histList.map(item=>[item.id,`${historyTime(item.startedAt)} · ${historyLabel[item.status]??item.status} · ${item.config.goal.slice(0,14)}`])),selectHistory,busy||!!checking.value):h('small','暂无历史任务'),
+        h('div',{class:'history-actions'},[
+          button(historyConfirm.value?'再点确认清空历史':'清空历史',clearHistory,busy||!!checking.value||!histList.length)
+        ]),
         ...(hist?[
           h('div',{class:`history ${hist.status}`},[
             h('div',{class:'hist-status'},`状态：${historyLabel[hist.status]??hist.status}${hist.phase?' · '+hist.phase:''}`),
