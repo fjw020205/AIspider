@@ -1,3 +1,45 @@
+# AIspider｜T2 + M｜开发第62轮：完整运行时发布包本机隔离目录启动验收（D50-1）
+
+## 范围
+- 重新生成含完整 `.venv` 与 Electron 运行时的 `release/AIspider-1.0.0`（`npm.cmd run release`，含 Node、Python、构建与桌面冒烟检查）。
+- 将发布包复制到工作区外隔离目录 `%TEMP%\aispider-release-check\AIspider-1.0.0`，从该目录验证启动器 `AIspider.cmd`、打包 Electron、打包 `.venv` Python 与打包 worker 可独立工作，验证后关闭进程并清理隔离目录。
+- 同步 README 欠债表与基线中 D50-1、发布包生成状态。
+
+## 不做
+- 不在第二台物理或虚拟机复验跨机启动；不连接真实中通客服、不发送消息、不调用真实模型；不修改业务代码；不做安装包、签名、自动更新或 CI 远端发布；不提交、不推送。
+
+## 验收
+- C62-1 `npm.cmd run release` 首次在整目录重命名阶段报 `EPERM` 退出 1（已记录并清理中间目录）；重跑退出 0，输出 `运行时：已复制`，Node `pass 151 / fail 0`、Python `Ran 78 tests OK`、构建退出 0、桌面冒烟 `PASS 18`。
+- C62-2 发布包复制到工作区外隔离目录共 5470 个文件、668.5 MB；从该目录执行 `AIspider.cmd` 后 4 个 `electron.exe` 进程路径均在隔离目录内，主窗口标题为 `AIspider · 采集工作台`；关闭后隔离目录相关 Electron 残留进程为 0。
+- C62-3 隔离目录内 `.venv\Scripts\python.exe -c "import pywinauto, PIL"` 输出 `venv-import-ok`；用隔离目录内 Python 运行打包 `python/worker.py` 并发送 `{"id":1,"action":"ping"}` 返回 `{"id": 1, "result": "就绪"}`。
+- C62-4 验证结束后隔离目录已删除（`temp-cleaned=True`），未连接真实客服、未发送消息、未调用模型。
+- C62-5 无业务代码改动；`npm.cmd run ops:check` 输出 `PASS 6 / SKIP 1`（改动未提交）。
+
+## 欠债
+- 仍未在第二台机器复验完整运行时包与 `--no-runtime` 包；发布包 668.5 MB、未签名、无安装包/自动更新/CI 远端发布仍属 D50-2；真实发布首跑出现 Windows 整目录重命名 `EPERM`，已记录并重跑通过；改动未提交、未推送。
+
+# AIspider｜T2 + M｜开发第61轮：欠债状态同步与记事本操作模式真实端到端验证（含记事本标题脏标记守卫修复）
+
+## 范围
+- 同步 README 欠债与未验证项状态：D56-1 已随提交 `ac3e1e7` 提交并推送，降级为仅余真实 cmd 中文日志观感复看。
+- 在本地记事本（安全窗口，不连接真实客服、不调用模型）用工作台流程编排操作模式完成真实端到端：读取状态栏 → 输入 30 字 → 读取 → 核对并点击 Edit 控件 → 再读取；另做两条真实拒绝路径：输入框非空时拒绝输入、点击目标缺失时拒绝点击。
+- 修复真实首跑发现的问题：Win11 记事本修改后标题前会增加 `*`，原窗口守卫在输入第一个字符后报“窗口标题改变，已停止”。为记事本绑定目标增加可选 `dirtyMark:true`，窗口守卫仅对该目标允许标题前增加单个 `*`，其余标题变化与未声明目标仍立即停止。
+
+## 不做
+- 不连接真实中通客服、不发送真实消息、不调用真实模型；不改中通目标、动作区与流程引擎；不新增依赖；不提交、不推送代码。
+
+## 验收
+- C61-1 插件绑定：`node --test tests/plugin.test.ts` 4/4 通过，记事本绑定目标带 `dirtyMark:true`。
+- C61-2 窗口守卫单测：`python -B -m unittest tests.test_guard -v` 3/3 通过（允许脏标记前导 `*`、其他标题变化仍停止、未声明 `dirtyMark` 的目标不允许）。
+- C61-3 先红记录：实现前 `tests.test_guard` C61-1 报 `ValueError: 窗口标题改变，已停止` 退出 1；插件测试报 `not ok 1 ... dirtyMark: true`、`# pass 0 / # fail 1`；真实记事本首跑在输入步骤报 `固定操作 input-1 失败：窗口标题改变，已停止`（已写入首字符，样例丢弃并重置）。
+- C61-4 真实端到端（修复后）：工作台 `electron dist/main.mjs --remote-debugging-port=9334`，选记事本 + `auto`，操作模式并勾选确认，7 步流程（读取 → 输入 `AIspider OPERATE TEST 20261223` → 等待 → 读取 → 点击「文本编辑器」Edit → 等待 → 读取）输出 `已输入 · 30 字`、`核对点击目标 · Edit · 文本编辑器`、`已点击 · 文本编辑器`、`完成 · 步骤 7 · 模型调用 0 次`；变量 `before=第 1 行，第 1 列 100% Windows (CRLF) UTF-8`，`typed=clicked=第 1 行，第 31 列 100% Windows (CRLF) UTF-8`。
+- C61-5 真实拒绝路径：同一非空记事本上输入步骤报 `输入框非空或内容不合规` 停止；点击不存在 Button 报 `目标缺失或不唯一，停止操作` 停止；均无后续动作、无重试；临时流程全部删除。
+- C61-6 回归：`npm.cmd test` 151/151；Python `Ran 78 tests OK`；`npm.cmd run build` 退出 0；`npm.cmd run desktop:smoke` 退出 0；`npm.cmd run ops:check` 输出 `PASS 6 / SKIP 1`（改动未提交）。
+
+## 欠债
+- 操作模式在真实记事本仅验证 7 步成功链路与输入/点击两条拒绝路径；停止、超时、点击后目标变化未逐项真实验证；记事本仅点击 Edit 控件，菜单与窗口按钮位于记事本区域外未点击。
+- 真实中通客服维持单次授权结论不再连接；真实 DeepSeek 调用、记事本 UIA 文档正文读取仍未验证；改动未提交、未推送。
+
 # AIspider｜T2 + M｜开发第60轮：流程编排第三轮（单次授权真实中通客服流程验证与动作区修复）
 
 ## 范围

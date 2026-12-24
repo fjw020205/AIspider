@@ -45,7 +45,7 @@ export function registry(entries:Business[]){
 }
 export const builtins:Business[]=[
   {id:'notepad',label:'Windows 记事本',hint:'开始或继续后，5 秒内切换前台',countdown:5,area:[0,.16,1,.93],
-    async bind(driver){await driver.call('bind',{target:{title:'记事本|Notepad',className:'Notepad'}})},sender:()=> '正文'},
+    async bind(driver){await driver.call('bind',{target:{title:'记事本|Notepad',className:'Notepad',dirtyMark:true}})},sender:()=> '正文'},
   {id:'zhongtong',label:'中通客服',hint:'优先复用标签和浏览器登录态 · 无可用页面时自动进入官网客服',returnFocus:true,area:[.2,.22,.97,.74],actArea:[.2,.74,.98,1],
     review:true,capture:{bubbles:true,dialogueOnly:true,excludeSuggestions:true,filterSuggestions:true,mergeBubbles:true},
     flow:{order:true,goalLabel:'咨询目标',goalPlaceholder:'例如：查询网点电话',orderLabel:'快递单号（可选）',orderPlaceholder:'仅查件任务填写',

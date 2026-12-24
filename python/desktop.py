@@ -124,6 +124,7 @@ class DesktopDriver:
     handle = None
     last = None
 
+    dirty_mark = False
     waiting_host = None
     _state_saver = None
 
@@ -135,7 +136,8 @@ class DesktopDriver:
 
     def guard(self):
         self.check_window()
-        check(gui.GetWindowText(self.handle) == self.title, '窗口标题改变，已停止')
+        title = gui.GetWindowText(self.handle)
+        check(title == self.title or (self.dirty_mark and title == '*' + self.title), '窗口标题改变，已停止')
         check(not any(win32api.GetAsyncKeyState(k) & 0x8000 for k in (16, 17, 18, 27, 91, 92)), '按键中断')
         if self.host:
             value = self.address.get_value().strip()
@@ -279,6 +281,7 @@ class DesktopDriver:
             self.handle, self.pid = h, pid
             self.rect = gui.GetWindowRect(h)
         self.title = title
+        self.dirty_mark = bool(target.get('dirtyMark'))
         self.root = Desktop(backend='uia').window(handle=h).wrapper_object()
         self.host = target.get('host')
         self.last = None
