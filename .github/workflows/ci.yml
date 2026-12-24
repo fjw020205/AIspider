@@ -31,12 +31,12 @@ jobs:
         run: |
           .venv\Scripts\python.exe -m pip install --upgrade pip
           .venv\Scripts\python.exe -m pip install -r requirements.txt
+      - name: Build desktop
+        run: npm.cmd run build
       - name: Node tests
         run: npm.cmd test
       - name: Python tests
         run: .venv\Scripts\python.exe -B -m unittest discover -s tests
-      - name: Build desktop
-        run: npm.cmd run build
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
