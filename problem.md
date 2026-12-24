@@ -1,5 +1,7 @@
 # AIspider 问题记录
 
+2026-12-24｜开发65（真实 DeepSeek 临时验证入口导入方式错误导致 esbuild 失败并遗留 Electron 错误对话框，未提交）｜首次运行临时验证脚本时，esbuild 报 `Could not resolve "file:///c:/.../src/dify.ts"`，随后 Electron 以错误对话框进程（PID 15632）停留。原因：临时 TS 入口用 `file:///` URL 导入仓库源码，esbuild 按文件路径解析失败；构建失败后脚本仍继续启动 Electron。处理：停止命令、结束 PID 15632，把导入改为 Windows 绝对路径 `c:/.../src/dify.ts`，构建成功后再启动 Electron，重跑得到 `DEEPSEEK_OUT "OK" MS 921`。预防（规则化去向：写进规则）：临时验证脚本导入仓库 TS 用 Windows 绝对路径而非 `file:///` URL；启动 Electron 前必须确认打包命令退出码为 0，失败即停止不启动。
+
 2026-12-24｜开发64（验证脚本先设识别策略再选业务导致 UIA 用例实际跑成 auto，未提交）｜首次运行记事本 UIA 正文验证脚本时，期望的 `启动只读流程 · notepad · uia` 实际日志为 `auto`；原因是脚本先设置侧栏识别策略再切换业务，而 `desktop/ui.ts` 的 `choose()` 会把 `strategy.value` 重置为 `auto`。处理：调整脚本顺序为先选业务再设 `uia` 并重跑，确认日志为 `notepad · uia`、`真实读取完成 · UIA · 0 条`。预防（规则化去向：写进规则）：真实流程验收脚本切换业务后必须重新设置识别策略，并以启动日志中的业务与策略字段核对实际值，不凭脚本赋值假定生效。
 
 2026-12-23｜开发62（发布包整目录重命名偶发 EPERM，未提交）｜重跑完整运行时发布包时，`tools/release.ts` 先复制 `.venv` 与 Electron 到临时目录再整目录重命名，首次报 `Error: EPERM: operation not permitted, rename ...AIspider-1.0.0.tmp-19528-1798029812637 -> ...AIspider-1.0.0` 退出 1，临时目录已由 catch 自动清理；未定位到具体占用进程（疑似杀软/索引对大量新复制文件短暂占用），随即重试一次即退出 0 并生成 668.5 MB 完整包。预防（规则化去向：写进规则）：WORK.md 项目约束补充“Windows 下发布包整目录重命名遇到 EPERM 先重试一次并确认 `release/` 无占用；若再次出现，改为在 release.ts 内做带退避的重试并补先红测试”。

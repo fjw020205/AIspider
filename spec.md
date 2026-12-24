@@ -1,3 +1,20 @@
+# AIspider｜T2 + M｜开发第65轮：真实 DeepSeek 调用验证（D49-1 收尾）
+
+## 范围
+- 使用本机 `.local-keys/DeepSeek.bin` 经 Electron `safeStorage` 解密得到的真实密钥，直接调用 `src/dify.ts` 的 `workflowModel('请只回复：OK','DeepSeek',key)` 一次，验证真实 DeepSeek 端点、请求格式与输出拦截。
+- 不连接真实客服、不发送消息、不修改业务代码或密钥文件。
+
+## 不做
+- 不通过工作台 UI 模型步骤验证 DeepSeek（工作台模型适配器优先使用已保存的 Dify 密钥，本次不删除或改动 Dify 密钥）；不做多次重试；不记录或输出密钥明文。
+
+## 验收
+- C65-1 密钥解密：`ENCRYPTION_AVAILABLE true`、`KEY_LOADED true 35`（仅打印前缀与长度，不打印密钥）。
+- C65-2 真实调用成功：`DEEPSEEK_OUT "OK" MS 921`，输出通过 `outputIssue` 拦截检查。
+- C65-3 不改业务代码、不改密钥文件、不连接真实客服；临时入口与产物已删除，无 Electron 残留进程；`ops:check` 保持 `PASS 7 / SKIP 0`（文档提交后）。
+
+## 欠债
+- 工作台 UI 在同时存在 Dify 密钥时优先调用 Dify，DeepSeek 仅通过直接调用 `workflowModel` 验证；D49-1 全部可本机验证项完成；D41-1/D43-1/D47-1/D33-1 与需要授权/第二台机器的项仍在欠债表。
+
 # AIspider｜T2 + M｜开发第64轮：记事本菜单/按钮真实点击与 UIA 正文读取验证（D49-1 剩余项）
 
 ## 范围
