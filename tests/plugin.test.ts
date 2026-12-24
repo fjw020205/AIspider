@@ -54,7 +54,7 @@ test('C24-1 内置业务以插件描述声明能力，函数不随列表外泄',
   assert.equal(typeof z.clearLogin,'function')
   assert.deepEqual(z.capture,{bubbles:true,dialogueOnly:true,excludeSuggestions:true,filterSuggestions:true,mergeBubbles:true})
   assert.deepEqual(z.actArea,[.2,.74,.98,1])
-  assert.equal(n.actArea,undefined)
+  assert.deepEqual(n.actArea,[0,0,1,1])
   const bound:any[]=[]
   await n.bind({async call(op:string,args:any){bound.push({op,args})}})
   assert.deepEqual(bound,[{op:'bind',args:{target:{title:'记事本|Notepad',className:'Notepad',dirtyMark:true}}}])
