@@ -1,8 +1,9 @@
-import {createApp,h,ref,shallowRef} from 'vue'
+import {createApp,h,ref,shallowRef,watch} from 'vue'
 import type {Frame,Target,Method} from './capture.ts'
 import {preview,reviewed} from './review.ts'
 import type {Snapshot} from '../src/loop.ts'
 import type {TaskRecord} from '../src/taskStore.ts'
+import {TASK_CONFIG_KEY,parseTaskConfig} from '../src/taskConfig.ts'
 import type {ModelCallRow,ModelCallSummary} from '../src/modelLog.ts'
 import {demoWorkflow,runWorkflow,validateWorkflow,type WorkflowActionOp,type WorkflowConditionOp,type WorkflowResult,type WorkflowStep} from '../src/workflow.ts'
 const api=window.desk
@@ -99,6 +100,25 @@ function choose(id:string){
   state.value='待命'
   log(`${entry.label} · 采集画面与文字仅留在本机内存`)
 }
+function saveTaskConfig(){
+  try{
+    localStorage.setItem(TASK_CONFIG_KEY,JSON.stringify({
+      target:target.value,strategy:strategy.value,goal:flowGoal.value,order:flowOrder.value,turns:flowTurns.value,timeout:flowTimeout.value
+    }))
+  }catch{}
+}
+function restoreTaskConfig(list:Awaited<ReturnType<typeof api.businesses>>){
+  let raw:string|null=null
+  try{raw=localStorage.getItem(TASK_CONFIG_KEY)}catch{}
+  const saved=parseTaskConfig(raw,list.map(entry=>entry.id))
+  choose(saved.target??(list.find(entry=>entry.id==='zhongtong')??list[0]).id)
+  if(saved.strategy) strategy.value=saved.strategy
+  if(saved.goal!==undefined) flowGoal.value=saved.goal
+  if(saved.order!==undefined) flowOrder.value=saved.order
+  if(saved.turns!==undefined) flowTurns.value=saved.turns
+  if(saved.timeout!==undefined) flowTimeout.value=saved.timeout
+}
+watch([target,strategy,flowGoal,flowOrder,flowTurns,flowTimeout],saveTaskConfig)
 const state=ref('待命'), frame=shallowRef<Frame>(), models=ref<Record<string,boolean>>({})
 const checking=ref(''), checks=ref<Record<string,string>>({})
 async function check(name:string){
@@ -558,7 +578,7 @@ createApp({setup(){
   void refreshWorkflows()
   api.businesses().then(list=>{
     catalog.value=list
-    if(list.length) choose((list.find(entry=>entry.id==='zhongtong')??list[0]).id)
+    if(list.length) restoreTaskConfig(list)
     else state.value='暂无可用业务'
   }).catch(()=>state.value='业务加载失败')
   return ()=>{

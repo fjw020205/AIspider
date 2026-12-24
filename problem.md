@@ -1,5 +1,9 @@
 # AIspider 问题记录
 
+2026-12-24｜开发67（强杀 Electron 导致 localStorage 未落盘，跨重启恢复验证误判，未提交）｜首次跨重启验证时，第一次启动写入配置后立即用 `taskkill /T /F` 结束，第二次启动读取不到配置并回退默认，同时 `watch` 又把默认值写回存储。处理：改用 CDP `Browser.close` 优雅关闭并等待进程退出后重跑，重启恢复六项配置一致。预防（规则化去向：写进规则）：持久化验收必须优雅关闭应用并等待退出，不得用强杀作为关闭方式；后续验证 localStorage/文件落盘统一按此执行。
+
+2026-12-24｜开发67（`npm.cmd test` 默认高并发下 `tests/target.test.ts` 文件级反序列化失败，未提交）｜新增测试后 `npm.cmd test` 两次出现 `not ok 14 - tests\\target.test.ts`，错误 `Unable to deserialize cloned data due to invalid or unsupported version`；单跑 `tests/target.test.ts` 25/25、与新增测试成对 29/29 均通过，`--test-concurrency=4` 全量 155/155 通过。处理：`package.json` 的 `test` 脚本改为 `node --test --test-concurrency=4 tests/*.test.ts`，重跑 155/155。预防（规则化去向：写进规则）：`npm test` 固定并发 4，后续新增测试不得移除该参数；若再出现文件级反序列化失败先降低并发复现确认。
+
 2026-12-24｜开发66（浏览器聚焦验证不能以窗口标题作为页面是否加载完成的依据，未提交）｜真实 Edge 临时配置首次启动时，`engine.locate` 已按地址栏 `example.com` 匹配并返回成功（attempts=3），但前台窗口标题显示为 `无标题 - 用户配置 1 - Microsoft Edge`，页面标题尚未加载完成。处理：以 `worker focus` 返回值、地址栏 host 匹配与前台窗口句柄为准，不把窗口标题当作加载完成证据；结论按 `FOCUS_OK` 与前台为 Edge 记录。预防（规则化去向：写进规则）：浏览器窗口聚焦验证以地址栏 host 与 `focus` 返回值为准，不以窗口标题文字判定页面状态；涉及标题的断言必须先等待页面标题稳定。
 
 2026-12-24｜开发65（真实 DeepSeek 临时验证入口导入方式错误导致 esbuild 失败并遗留 Electron 错误对话框，未提交）｜首次运行临时验证脚本时，esbuild 报 `Could not resolve "file:///c:/.../src/dify.ts"`，随后 Electron 以错误对话框进程（PID 15632）停留。原因：临时 TS 入口用 `file:///` URL 导入仓库源码，esbuild 按文件路径解析失败；构建失败后脚本仍继续启动 Electron。处理：停止命令、结束 PID 15632，把导入改为 Windows 绝对路径 `c:/.../src/dify.ts`，构建成功后再启动 Electron，重跑得到 `DEEPSEEK_OUT "OK" MS 921`。预防（规则化去向：写进规则）：临时验证脚本导入仓库 TS 用 Windows 绝对路径而非 `file:///` URL；启动 Electron 前必须确认打包命令退出码为 0，失败即停止不启动。

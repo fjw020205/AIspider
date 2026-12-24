@@ -1,3 +1,23 @@
+# AIspider｜T2 + M｜开发第67轮：任务配置本地持久化（D38-1）
+
+## 范围
+- 新增 `src/taskConfig.ts`：定义 `TASK_CONFIG_KEY='aispider.taskConfig.v1'` 与 `parseTaskConfig(raw, targets)`，逐项校验目标业务、识别策略、咨询目标、快递单号、最大轮次（1–50）、回复超时（5–300），损坏 JSON、非对象、未知业务或非法字段逐项丢弃。
+- `desktop/ui.ts` 启动加载业务后从 `localStorage` 恢复配置（无有效保存时仍默认中通客服），并在目标业务、识别策略、咨询目标、快递单号、最大轮次、回复超时变化时保存。
+- `package.json` 的 `test` 脚本固定 `--test-concurrency=4`，避免默认高并发下 `tests/target.test.ts` 子进程输出反序列化偶发失败。
+
+## 不做
+- 不持久化实时监控、对话记录与流程结果（仍为内存瞬态，重启清空）；不改业务流程、采集逻辑、权限与接口；不跨机器同步配置；不连接真实客服、不调用模型；不提交、不推送。
+
+## 验收
+- C67-1 单测先红后绿：新增 `tests/task-config.test.ts` 4 条（空值/坏 JSON/非对象、合法配置完整恢复、未知业务与非法字段逐项丢弃、轮次与超时边界 1/50 与 5/300）；实现前 `ERR_MODULE_NOT_FOUND` 退出 1，实现后 `# tests 4 / # pass 4 / # fail 0`。
+- C67-2 变异反向验证：把 `turns` 上限 `n<=50` 改为 `n<=500`，执行 `node --test tests/task-config.test.ts` → `not ok 3 - C67-3`、`# tests 4 / # pass 3 / # fail 1` 退出 1；恢复后 4/4。
+- C67-3 真实工作台跨重启：用独立 `--user-data-dir` 启动工作台，设置中通客服/`ocr`/咨询目标「查询网点电话」/快递单号 `ZT123456`/最大轮次 `12`/回复超时 `90`，经 CDP `Browser.close` 优雅关闭；同一配置目录重启后六项全部恢复一致。
+- C67-4 真实工作台业务选择与损坏回退：切换到记事本并重载页面后仍为记事本；把存储写成 `{bad json` 后重载回退为中通客服/`auto`/空目标与单号/`8` 轮/`60` 秒，且无页面报错。
+- C67-5 回归：`npm.cmd test` 155/155、Python 78 OK、`npm.cmd run build` 退出 0、`desktop:smoke` 退出 0、`ops:check` 提交后 `PASS 7 / SKIP 0`。
+
+## 欠债
+- 实时监控、对话记录与流程结果仍不持久化（重启清空）；任务配置仅保存在本机 Electron profile 的 `localStorage`，不跨机器/不加密；开发67 改动与文档未提交、未推送。
+
 # AIspider｜T2 + M｜开发第66轮：引擎窗口聚焦等待重试与超时真实验证（D47-1 部分）
 
 ## 范围

@@ -12,7 +12,7 @@
     "desktop:models": "npm run build && powershell.exe -NoProfile -STA -File desktop/models.ps1",
     "desktop": "npm run build && electron dist/main.mjs",
     "desktop:smoke": "electron dist/main.mjs --smoke",
-    "test": "node --test tests/*.test.ts",
+    "test": "node --test --test-concurrency=4 tests/*.test.ts",
     "release": "node tools/release.ts",
     "ops:check": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools/ops-check.ps1"
   },
