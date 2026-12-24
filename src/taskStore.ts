@@ -19,6 +19,7 @@ export type TaskRecord = {
   startedAt: string
   updatedAt: string
   endedAt?: string
+  target?: string
   config: TaskConfig
   status: TaskStatus
   phase?: string

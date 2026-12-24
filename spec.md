@@ -1,3 +1,23 @@
+# AIspider｜T2 + M｜开发第72轮：重启后恢复监控、对话与流程结果（D38-1 剩余部分）
+
+## 范围
+- `src/taskStore.ts`：任务记录新增可选 `target`（业务标识）；新增浏览器安全的纯函数模块 `src/monitorSnapshot.ts` 导出 `latestMonitor(list, target)`，从历史中取最新一条属于当前业务且带阶段/步骤/对话/结果的记录，返回阶段、步骤、对话副本、结果副本与对应界面状态（完成/待人工接管/已停止/异常/待命），没有则返回 undefined。
+- `desktop/main.ts`：新流程记录写入 `target`；冒烟预置一条最新的已完成记录 `smoke-done-task`，启动后验证监控区恢复状态、执行步骤、对话记录与结果；清空历史后验证界面回到待命且不再显示恢复内容。
+- `desktop/ui.ts`：启动并按上次业务恢复配置后，从历史恢复上次监控阶段、步骤、对话、结果与状态并写一条日志「已从本机历史恢复上次监控与结果」；清空历史成功后清空监控与结果并回到待命；新流程启动、切换业务沿用既有重置逻辑。
+- `tests/task-store.test.ts`：新增 `latestMonitor` 用例。
+
+## 不做
+- 不恢复正在运行的流程、不自动继续或自动发送；不持久化运行日志全文、不恢复实时画面；不改历史文件格式版本、不跨机器迁移、不加密；不改模型调用监控与任务配置保存。
+
+## 验收
+- 先红后绿：`node --test tests/task-store.test.ts` 在实现前因缺少 `latestMonitor` 导出失败；实现后通过，全量 `npm.cmd test` 163 pass / 0 fail。
+- 变异反向验证：临时让 `latestMonitor` 忽略 `target` 或忽略 `result` → 用例失败；恢复后通过。
+- 冒烟：`npm.cmd run desktop:smoke` 通过，新增启动恢复断言（`流程完成`、步骤、两行恢复对话、结果「完成 · 已恢复结果」）与清空历史后界面回到待命且不再显示恢复内容断言。
+- 回归：Node 163 pass、Python 78 OK、`npm.cmd run build` 退出 0、`npm.cmd run desktop:smoke` PASS 19、`ops:check` 提交后 `PASS 7 / SKIP 0`。
+
+## 欠债
+- 运行日志与实时画面仍不跨重启保存；仅恢复最近一条匹配业务的历史快照，不恢复进行中的流程；历史任务仍仅本机 JSON、不加密、不跨机器；真实中通页崩溃续跑复验仍未做。
+
 # AIspider｜T2 + M｜开发第71轮：历史任务清理入口（D43-1 本地部分）
 
 ## 范围

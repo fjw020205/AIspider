@@ -96,6 +96,14 @@ if(smoke){
       sent:['你好，我想查询网点的联系电话'],issue:'页面变化',guide:'页面或对话已变化，请核对当前页面与草稿，确认后再继续'},
     issue:'页面变化',guide:'页面或对话已变化，请核对当前页面与草稿，确认后再继续',error:'前台窗口改变，已停止'
   })
+  tasks.save({
+    id:'smoke-done-task',startedAt:'2026-12-22T11:00:00.000Z',updatedAt:'2026-12-22T11:00:10.000Z',endedAt:'2026-12-22T11:00:10.000Z',
+    target:'zhongtong',
+    config:{goal:'查询网点电话',order:'',method:'auto',maxTurns:8,timeoutMs:60000},
+    status:'done',phase:'判断结束',steps:['主动咨询','等待回复','判断结束'],
+    rows:[{side:'self',text:'已恢复对话：查询网点电话'},{side:'agent',text:'已恢复回复：请提供城市'}],
+    result:{status:'done',reason:'已恢复结果',transferAttempts:1,transferConfirmed:true,modelCalls:0,sent:['已恢复对话：查询网点电话']}
+  })
 }
 else tasks.recoverInterrupted()
 if(!smoke) app.on('second-instance',()=>showWorkbench(workbench))
@@ -190,6 +198,7 @@ else app.whenReady().then(async()=>{
         const record:TaskRecord={
           id:`task-${Date.now().toString(36)}-${Math.random().toString(36).slice(2,6)}`,
           startedAt,updatedAt:startedAt,
+          target:name,
           config:{goal,order,method:readMethod,maxTurns,timeoutMs},
           status:'running',phase:'启动',steps:[],rows:[],resumedFrom:previous?.id,
           checkpoint:previous?.checkpoint?{...previous.checkpoint,sent:previous.checkpoint.sent.slice()}:undefined
@@ -388,22 +397,31 @@ else app.whenReady().then(async()=>{
     return
   }
   const navigation=await wc.executeJavaScript(`(async()=>{
-    for(let i=0;i<100 && (!document.querySelector('select') || !document.body.innerText.includes('历史任务与断点恢复') || !document.body.innerText.includes('调用 2 次'));i++) await new Promise(r=>setTimeout(r,20))
+    for(let i=0;i<100 && (!document.querySelector('select') || !document.body.innerText.includes('历史任务与断点恢复') || !document.body.innerText.includes('调用 2 次') || !document.body.innerText.includes('已恢复结果'));i++) await new Promise(r=>setTimeout(r,20))
     const target=document.querySelector('select')
     if(target.value!=='zhongtong') return false
+    const beforeText=document.body.innerText
+    const monitorBefore=[...document.querySelectorAll('main section')].find(s=>s.querySelector('h3')?.textContent?.startsWith('实时执行监控'))
+    const monitorBeforeText=monitorBefore?.innerText??''
+    const headerBefore=document.querySelector('header b')?.textContent
+    const restored=beforeText.includes('已从本机历史恢复上次监控与结果') && headerBefore==='流程完成' &&
+      monitorBeforeText.includes('实时执行监控 · 流程完成') && monitorBeforeText.includes('流程完成 · 判断结束') &&
+      monitorBeforeText.includes('主动咨询 → 等待回复 → 判断结束') && monitorBeforeText.includes('已恢复对话：查询网点电话') &&
+      monitorBeforeText.includes('已恢复回复：请提供城市') && monitorBeforeText.includes('完成 · 已恢复结果') &&
+      monitorBeforeText.includes('请求 1 次 · 已确认接入')
     target.value='zhongtong'; target.dispatchEvent(new Event('change'))
     await Promise.resolve()
     const text=document.body.innerText
-    return text.includes('自动进入官网客服') && !text.includes('5 秒内切换前台') && document.querySelectorAll('aside button').length===8 &&
+    return {ok:restored && text.includes('自动进入官网客服') && !text.includes('5 秒内切换前台') && document.querySelectorAll('aside button').length===8 &&
       ['自动流程','咨询目标','快递单号（可选）','最大轮次','回复超时（秒）','实时执行监控','当前状态','执行步骤','识别区域','对话记录','历史任务与断点恢复','清空历史','模型调用监控','导出 CSV','脱敏历史','清空记录'].every(label=>text.includes(label)) &&
       text.includes('调用 2 次') && text.includes('成功 1') && text.includes('拦截 0') && text.includes('错误 1') &&
       text.includes('Token 1000') && text.includes('输入 700 / 输出 300') && text.includes('估算费用 ¥0.0010') && text.includes('平均耗时 100 ms') && text.includes('输入 700 / 输出 300 Token · ¥0.0010') && text.includes('超时') &&
       text.includes('订单号：[已脱敏]') && !text.includes('SF1234567890') && !text.includes('13800138000') &&
       text.includes('X 20–97% / Y 22–74%') &&
       document.querySelectorAll('aside input').length===5 &&
-      [...document.querySelectorAll('header button')].some(b=>b.textContent==='清除登录态')
+      [...document.querySelectorAll('header button')].some(b=>b.textContent==='清除登录态'),restored,header:headerBefore,monitor:monitorBeforeText.slice(0,200)}
   })()`)
-  if(!navigation) throw Error('默认业务不是中通客服或导航提示/独立检测按钮缺失')
+  if(!navigation.ok) throw Error('默认业务不是中通客服或导航提示/独立检测按钮缺失 '+JSON.stringify(navigation))
   console.log('PASS navigation UI + two service controls + flow config')
   const flowUi=await wc.executeJavaScript(`(async()=>{
     const bad=config=>window.desk.flowStart('zhongtong',config).then(()=>false,()=>true)
@@ -572,6 +590,7 @@ else app.whenReady().then(async()=>{
     const after=await window.desk.history()
     if(!Array.isArray(after)||after.length!==0) return {ok:false,step:'history'}
     if(!find()||!find().disabled) return {ok:false,step:'disabled'}
+    if(document.querySelector('header b')?.textContent!=='待命'||document.body.innerText.includes('已恢复结果')||document.body.innerText.includes('已恢复对话')) return {ok:false,step:'monitor-reset',header:document.querySelector('header b')?.textContent}
     if(document.querySelectorAll('aside button').length!==7||document.querySelectorAll('aside input').length!==4) return {ok:false,step:'controls',buttons:document.querySelectorAll('aside button').length,inputs:document.querySelectorAll('aside input').length}
     return {ok:true}
   })()`)

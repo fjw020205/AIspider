@@ -4,6 +4,7 @@ import {mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {createTaskStore,MAX_TASKS,type TaskRecord} from '../src/taskStore.ts'
+import {latestMonitor} from '../src/monitorSnapshot.ts'
 import {runFlow,type FlowPort,type FlowRow,type FlowState} from '../src/flow.ts'
 
 const BOT = '亲亲，请问有什么可以帮您的呢，您可以先输入一下运单号，小通为您查询处理'
@@ -88,6 +89,54 @@ test('异常退出：重启后将运行中任务标记为异常退出并写回�
   } finally {
     rmSync(dir, {recursive: true, force: true})
   }
+})
+
+test('重启恢复监控：取当前业务最新一条带监控/结果的记录，返回副本与界面状态', () => {
+  const done: TaskRecord = {
+    ...makeRecord('task-done'),
+    startedAt: '2026-12-22T11:00:00.000Z',
+    status: 'done',
+    target: 'zhongtong',
+    phase: '判断结束',
+    steps: ['主动咨询', '等待回复', '判断结束'],
+    rows: [{side: 'self', text: '已恢复对话'}, {side: 'agent', text: '已恢复回复'}],
+    result: {status: 'done', reason: '已恢复结果', transferAttempts: 1, transferConfirmed: true, modelCalls: 0, sent: ['已恢复对话']}
+  }
+  const other: TaskRecord = {
+    ...makeRecord('task-other'),
+    startedAt: '2026-12-22T12:00:00.000Z',
+    status: 'manual',
+    target: 'notepad',
+    phase: '其他业务',
+    steps: ['其他步骤'],
+    rows: [{side: 'self', text: '其他业务对话'}],
+    result: {status: 'manual', reason: '其他业务结果', transferAttempts: 0, transferConfirmed: false, modelCalls: 0, sent: []}
+  }
+  const empty: TaskRecord = {...makeRecord('task-empty'), startedAt: '2026-12-22T13:00:00.000Z', target: 'zhongtong', steps: [], rows: []}
+  const list = [empty, other, done]
+  const snapshot = latestMonitor(list, 'zhongtong')
+  assert.ok(snapshot)
+  assert.equal(snapshot.state, '流程完成')
+  assert.equal(snapshot.phase, '判断结束')
+  assert.deepEqual(snapshot.steps, ['主动咨询', '等待回复', '判断结束'])
+  assert.deepEqual(snapshot.rows, [{side: 'self', text: '已恢复对话'}, {side: 'agent', text: '已恢复回复'}])
+  assert.equal(snapshot.result?.reason, '已恢复结果')
+  assert.deepEqual(snapshot.result?.sent, ['已恢复对话'])
+  snapshot.steps.push('被修改')
+  snapshot.rows[0].text = '被修改'
+  snapshot.result!.sent.push('被修改')
+  assert.equal(done.steps.length, 3)
+  assert.equal(done.rows[0].text, '已恢复对话')
+  assert.deepEqual(done.result?.sent, ['已恢复对话'])
+  assert.equal(latestMonitor(list, 'notepad')?.state, '待人工接管')
+  assert.equal(latestMonitor(list, 'missing'), undefined)
+  const interrupted: TaskRecord = {...makeRecord('task-interrupted'), startedAt: '2026-12-22T14:00:00.000Z', status: 'interrupted', target: 'zhongtong', phase: '等待回复', steps: ['主动咨询', '等待回复'], rows: []}
+  const restored = latestMonitor([interrupted, done], 'zhongtong')
+  assert.equal(restored?.state, '待命')
+  assert.equal(restored?.result, undefined)
+  assert.equal(restored?.phase, '等待回复')
+  const stopped: TaskRecord = {...makeRecord('task-stopped'), startedAt: '2026-12-22T15:00:00.000Z', status: 'stopped', target: 'zhongtong', phase: '已停止', steps: [], rows: [], result: {status: 'stopped', reason: '用户已停止', transferAttempts: 0, transferConfirmed: false, modelCalls: 0, sent: []}}
+  assert.equal(latestMonitor([stopped], 'zhongtong')?.state, '已停止')
 })
 
 test('历史任务清空：删除全部记录并保持可继续写入，空或坏文件返回 false', () => {

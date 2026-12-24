@@ -2,6 +2,7 @@ import {createApp,h,ref,shallowRef,watch} from 'vue'
 import type {Frame,Target,Method} from './capture.ts'
 import {preview,reviewed} from './review.ts'
 import type {Snapshot} from '../src/loop.ts'
+import {latestMonitor} from '../src/monitorSnapshot.ts'
 import type {TaskRecord} from '../src/taskStore.ts'
 import {TASK_CONFIG_KEY,parseTaskConfig} from '../src/taskConfig.ts'
 import type {ModelCallRow,ModelCallSummary} from '../src/modelLog.ts'
@@ -68,6 +69,11 @@ async function clearHistory(){
   try{
     const removed=await api.historyClear()
     log(removed?'历史任务已清空':'没有可清空的历史任务')
+    if(removed){
+      flowResult.value=undefined
+      resetMonitor()
+      if(!flowActive.value) state.value='待命'
+    }
   }catch{log('清空历史任务失败')}
   flowChecked.value=false
   await refreshHistory()
@@ -154,8 +160,21 @@ function restoreTaskConfig(list:Awaited<ReturnType<typeof api.businesses>>){
   if(saved.order!==undefined) flowOrder.value=saved.order
   if(saved.turns!==undefined) flowTurns.value=saved.turns
   if(saved.timeout!==undefined) flowTimeout.value=saved.timeout
+  void restoreMonitor()
 }
 watch([target,strategy,flowGoal,flowOrder,flowTurns,flowTimeout],saveTaskConfig)
+async function restoreMonitor(){
+  try{
+    const snapshot=latestMonitor(await api.history(),target.value)
+    if(!snapshot) return
+    flowPhase.value=snapshot.phase
+    flowSteps.value=snapshot.steps
+    flowRows.value=snapshot.rows
+    flowResult.value=snapshot.result
+    if(snapshot.result) state.value=snapshot.state
+    log('已从本机历史恢复上次监控与结果')
+  }catch{/* 历史不可用时不恢复监控，不阻断主流程 */}
+}
 const state=ref('待命'), frame=shallowRef<Frame>(), models=ref<Record<string,boolean>>({})
 const checking=ref(''), checks=ref<Record<string,string>>({})
 async function check(name:string){
