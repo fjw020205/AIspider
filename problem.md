@@ -1,5 +1,7 @@
 # AIspider 问题记录
 
+2026-12-25｜开发74（CI 首次运行 Node 测试失败：测试依赖未构建的 `dist/main.mjs`，未提交）｜GitHub Actions 工作流先跑 `npm.cmd test` 再 `npm.cmd run build`，`C26-5` 检查发布配置登记文件 `dist/main.mjs` 存在时失败（本地因已有构建产物未暴露）。处理：把 `Build desktop` 调整到 `Node tests` 之前，第二次远端运行 `51628220472` 通过。预防（规则化去向：变成自动检查）：CI 任务顺序固定为构建 → 测试，任何依赖构建产物的测试须在构建之后执行。
+
 2026-12-25｜开发73（登录态快照改加密后旧测试直接 `json.loads` 文件失效，未提交）｜`test_login_state.py` 原通过 `json.loads(state.read_text())` 断言明文载荷，快照改为 DPAPI 信封后该读取方式无法得到 cookie；真实本机快照也是旧明文格式。处理：模块导出 `read_login_snapshot(path)` 统一解密读取，测试改用它；加载旧明文成功后原子重写为加密信封，失败保留原文件并记日志不中断恢复。预防（规则化去向：写进规则）：修改落盘文件格式时同步提供读取/迁移入口，测试只通过该入口读载荷，并补旧格式自动迁移与篡改密文失败用例。
 
 2026-12-25｜开发72（工作台界面导入任务存储运行时导致浏览器构建失败，未提交）｜`desktop/ui.ts` 需要读取任务历史做启动恢复，直接从 `src/taskStore.ts` 导入 `latestMonitor` 后 `npm.cmd run build` 报 `Could not resolve "node:fs"/"node:os"/"node:path"`，因为该模块顶层依赖 Node 内置模块而界面由浏览器打包。处理：把纯函数拆到 `src/monitorSnapshot.ts`，只用 `import type` 引用类型，界面从新模块导入，`taskStore.ts` 只保留 Node 侧存储逻辑。预防（规则化去向：写进规则）：任何会被 `desktop/ui.ts` 导入的模块不得在运行时导入 `node:*` 或 Node 专用依赖，纯计算逻辑单独放浏览器安全模块并保留先红单测。

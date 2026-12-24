@@ -9,7 +9,7 @@
 - 不做安装包（exe/msi）、代码签名、自动更新；不改 `tools/release.ts`、`package.json` 版本与既有 `v1.0.0` tag/Release；CI 不运行 Electron 桌面冒烟（需要交互桌面会话）；不引入新依赖。
 
 ## 验收
-- 提交推送后 GitHub Actions 的 `CI / test` 在 `main` 上实际运行并通过（`gh run view` 退出 0，Node/Python/构建三步成功）。
+- 提交推送后 GitHub Actions 的 `CI / test` 在 `main` 上实际运行并通过：首次运行 `51627923403` 因测试先于构建执行、`dist/main.mjs` 不存在导致 `C26-5` 失败；调整为先构建再测试后，运行 `51628220472` 结论 `success`（构建、Node 163 项、Python 81 项全通过），`release` 任务在非标签运行中按预期跳过。
 - 本地 `npm.cmd run build` 仍退出 0、工作区干净、`ops:check` `PASS 7 / SKIP 0`。
 - 发布任务不创建新 tag、不实际发布；其语法由 GitHub 解析工作流成功间接确认，真实标签发布留待发版时验证。
 
