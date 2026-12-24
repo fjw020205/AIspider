@@ -1,3 +1,23 @@
+# AIspider｜T2 + M｜开发第70轮：中通对话读取布局安全守卫（D33-1）
+
+## 范围
+- `src/targets/zhongtong.ts`：新增 `checkLayout` 布局守卫并接入自动流程历史读取与 CLI `read`；读取对话时向扫描请求气泡几何信息（`bubbles:true`）；若任一行气泡被校准区域截断（`clipped`），或方向提示与位置阈值冲突（`hint=客服` 且 `x>0.69`、`hint=我方` 且 `x<0.48`），立即停止并提示「页面布局或缩放与校准不一致，已停止（请恢复浏览器默认缩放并最大化窗口后重试）」，不发送消息、不自动重试；流程内该错误按既有安全暂停返回人工接管原因。
+- `src/targets.ts`：`readText` 增加可选 `bubbles` 参数，仅中通读取开启，其他业务不变。
+- `src/engine.ts`：`recognize` 增加可选 `extra` 合并到扫描参数，`area` 始终由调用方指定不被覆盖；仅中通流程读取传入 `bubbles:true`。
+- `tests/target.test.ts`：新增 D33-1 用例覆盖截断、方向冲突、正常通过、流程安全暂停与 CLI 抛出，并断言扫描携带 `bubbles:true`。
+
+## 不做
+- 不做任意窗口尺寸/缩放下的自适应区域与角色阈值推导；不改中通固定区域比例、角色阈值、发送与等待逻辑、Python 桌面实现、登录与发布包；不自动调整浏览器缩放；不提交、不推送前先跑回归。
+
+## 验收
+- 先红后绿：`node --test tests/target.test.ts tests/engine.test.ts` 在实现前因缺少 `checkLayout` 导出失败；实现后 37 pass / 0 fail；全量 `npm.cmd test` 161 pass / 0 fail。
+- 变异反向验证：临时禁用 `clipped` 判断 → D33-1 用例失败；恢复后临时禁用两条 `hint` 冲突判断 → D33-1 用例失败；恢复后通过。
+- 真实本机只读验证：`npm.cmd start -- zhongtong` 从登录快照恢复进入真实客服（无需扫码），`npm.cmd start -- zhongtong read` 以 `bubbles:true` 扫描真实对话返回 13 条且无布局误报；`.\stop.cmd` 关闭专用浏览器 8 个进程。
+- 回归：`npm.cmd test` 161 pass、Python 78 OK、`npm.cmd run build` 退出 0、`npm.cmd run desktop:smoke` PASS 18、`ops:check` 提交后 `PASS 7 / SKIP 0`。
+
+## 欠债
+- 任意窗口尺寸/缩放的自适应定位仍未实现：当前在非最大化或缩放异常时明确停止并提示恢复默认缩放/最大化，不静默漏读；OCR 路径不返回气泡几何字段，仅依赖原有规则与停止条件；未在真实页面主动制造缩放/非最大化来验证拦截（避免改动真实客服页面缩放），真实拦截以单测与变异验证为准。
+
 # AIspider｜T2 + M｜开发第69轮：模型监控费用拆分、导出与历史脱敏清理（D44-1）
 
 ## 范围

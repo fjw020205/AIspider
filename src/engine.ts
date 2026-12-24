@@ -18,6 +18,7 @@ export type RecognizeOptions<T=RecognizedItem>={
   area:readonly number[]
   method?:'auto'|'uia'|'ocr'
   accept?:(item:T)=>boolean
+  extra?:Record<string,unknown>
 }
 export type VerifyStep=(result:any)=>boolean|Promise<boolean>
 export type ClickOptions={
@@ -110,7 +111,8 @@ export function createEngine(driver:EngineDriver,options:EngineOptions={}){
       return rowsOf(await driver.call('ocr',{area}))
     }
     await checkpoint()
-    const controls=rowsOf(await driver.call('scan',{area}))
+    const scanArgs:Record<string,unknown>={...(opts.extra??{}),area}
+    const controls=rowsOf(await driver.call('scan',scanArgs))
     if(method==='uia'||controls.length) return controls
     await checkpoint()
     return rowsOf(await driver.call('ocr',{area}))

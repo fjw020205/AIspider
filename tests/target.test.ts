@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {load,readText} from '../src/targets.ts'
 import {conversation} from '../src/dify.ts'
-import {run,runFlowTarget,alignHistory,sameHistory,sentBaseline,agentReply} from '../src/targets/zhongtong.ts'
+import {run,runFlowTarget,alignHistory,sameHistory,sentBaseline,agentReply,checkLayout} from '../src/targets/zhongtong.ts'
 test('启动从官网进入客服，只点击一次，已有客服时直接复用',async()=>{
   for(const existing of [true,false]){
     const actions:string[]=[]
@@ -379,4 +379,29 @@ test('R22 断点首次读取登录失效保留已发送与计数且不重试',as
   assert.equal(scans,1)
   assert.deepEqual(actions,['scan'])
   assert.ok(logs.some(l=>l.includes('异常安全暂停（登录失效）：已进入中通登录页，请本人登录后继续；未自动重试')),logs.join('\n'))
+})
+test('D33-1 布局守卫：气泡截断或方向冲突时明确停止并提示校准缩放',async()=>{
+  const good:any[]=[
+    {role:'Text',x:.3,y:.3,text:'你好',hint:'客服'},
+    {role:'Text',x:.8,y:.5,text:'我方消息',hint:'我方'},
+    {role:'Text',x:.5,y:.2,text:'12月25日 00:10'}
+  ]
+  assert.equal(checkLayout(good),good)
+  assert.throws(()=>checkLayout([{role:'Text',x:.8,y:.5,text:'我方消息',hint:'客服'}]),/页面布局或缩放与校准不一致/)
+  assert.throws(()=>checkLayout([{role:'Text',x:.3,y:.5,text:'长消息',hint:'客服',clipped:true}]),/页面布局或缩放与校准不一致/)
+  assert.throws(()=>checkLayout([{role:'Text',x:.3,y:.5,text:'客服消息',hint:'我方'}]),/页面布局或缩放与校准不一致/)
+  const scanArgs:any[]=[]
+  const driver={async call(action:string,args?:any){
+    if(action==='bind'||action==='type') return true
+    if(action==='scan'){scanArgs.push(args);return [{role:'Text',x:.3,y:.3,text:'你好',hint:'客服',clipped:true}]}
+    if(action==='click') return true
+    throw Error('未预期动作：'+action)
+  }}
+  const result=await runFlowTarget(driver,{goal:'查询网点电话',method:'uia',timeoutMs:50,log:()=>{}})
+  assert.equal(result.status,'manual')
+  assert.match(result.reason,/页面布局或缩放与校准不一致/)
+  assert.equal(result.issue,'页面变化')
+  assert.deepEqual(result.sent,[])
+  await assert.rejects(()=>run(driver,'read',[]),/页面布局或缩放与校准不一致/)
+  assert.ok(scanArgs.length>=2&&scanArgs.every(args=>args.bubbles===true),JSON.stringify(scanArgs))
 })

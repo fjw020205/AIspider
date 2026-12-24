@@ -6,8 +6,8 @@ export async function load(name:string){
   if(!/^[a-z][\w-]*$/.test(name)) throw Error('无效目标名')
   return import(`./targets/${name}.ts`)
 }
-export async function readText(driver:Driver,area:number[],vision=false):Promise<Item[]>{
-  const controls:Item[]=await driver.call('scan',{area})
+export async function readText(driver:Driver,area:number[],vision=false,bubbles=false):Promise<Item[]>{
+  const controls:Item[]=await driver.call('scan',{area,...(bubbles?{bubbles:true}:{})})
   const text=controls.filter(i=>i.role==='Text' && i.text.trim())
   if(text.length) return text
   const rows=await driver.call('ocr',{area})

@@ -1,5 +1,7 @@
 # AIspider 问题记录
 
+2026-12-25｜开发70（布局守卫错误在自动流程内被安全暂停捕获，测试误期望抛出，未提交）｜新增 D33-1 用例时先按 `assert.rejects(runFlowTarget(...))` 编写，实现后运行报 `Missing expected rejection`：自动流程把历史读取抛错统一转为安全暂停结果（`status='manual'`、`reason` 为错误原文、`issue` 按文案分类为「页面变化」、`sent=[]`），只有 CLI `read` 直接抛错。处理：用例改为断言流程返回 `manual` + `reason` 匹配布局提示 + `issue='页面变化'` + 未发送，CLI `read` 仍断言抛出；定向 37 pass。预防（规则化去向：写进规则）：为自动流程新增拦截/守卫错误时，单测按流程真实行为断言 `manual`/`reason`/`issue`/`sent`，不假设错误会抛出；仅 CLI 或引擎层直接调用才断言抛出。
+
 2026-12-25｜开发69（真实工作台验证脚本在页面 DOM 生成前执行导致 `document.body` 为空，未提交）｜首次运行 `%TEMP%\aispider-d44-verify.mjs` 时 CDP 已连上页面 target，但首个 `Runtime.evaluate` 在 `document.body.innerText` 处抛错（页面仍在加载），脚本无输出退出；另首次收尾 `await call('Browser.close')` 因连接先关闭导致 Promise 永不返回。处理：轮询条件改为 `document.body` 存在且含目标文本后再断言，收尾改为发送 `Browser.close` 后等待退出并强杀兜底；重跑真实工作台验证全部通过。预防（规则化去向：写进规则）：真实 UI 验证脚本连上 CDP 后不得立即访问 `document.body`，先轮询 body 与关键文本就绪；关闭应用用发送 `Browser.close` 后等待退出，不等待关闭响应。
 
 2026-12-25｜开发69（导出 CSV 默认文件名使用 UTC 时间戳，与本地时间不一致，未提交）｜真实验证时本地 2026-12-25 00:21 导出的文件名为 `model-calls-20261224162103.csv`，日期显示为前一天，用户易误判导出时间。处理：`exportModelCalls` 默认文件名改用本地时间 `model-calls-YYYYMMDD-HHmmss.csv`，单测与回归重跑通过。预防（规则化去向：写进规则）：面向用户展示或生成的文件名时间统一用本地时间，不直接用 `toISOString()` 切片。

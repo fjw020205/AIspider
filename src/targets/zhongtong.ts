@@ -25,6 +25,15 @@ export function messages(rows:Item[]){
     side:i.x<.48?'agent':i.x>.69?'self':'unknown',text:i.text.trim(),source:i.role
   }))
 }
+const LAYOUT_ERROR='页面布局或缩放与校准不一致，已停止（请恢复浏览器默认缩放并最大化窗口后重试）'
+export function checkLayout<T extends Pick<Item,'clipped'|'hint'|'x'>>(rows:T[]){
+  for(const row of rows){
+    if(row.clipped) throw Error(LAYOUT_ERROR)
+    if(row.hint==='客服'&&row.x>.69) throw Error(LAYOUT_ERROR)
+    if(row.hint==='我方'&&row.x<.48) throw Error(LAYOUT_ERROR)
+  }
+  return rows
+}
 type Row=ReturnType<typeof messages>[number]
 const TIME_LINE=/^\d{1,2}月\d{1,2}日(?:\s*\d{1,2}:\d{2})?$/u
 const STATUS_LINE=/^(?:中通\S{1,8}(?:\s+(?:在线客服|人工客服))?|在线客服|人工客服)$/u
@@ -167,7 +176,7 @@ export async function run(driver:Driver,mode:string,flags:string[],reply=convers
   if(mode===launchMode) return enter(driver,console.log,'start')
   await driver.call('bind',{target})
   if(mode==='probe') return console.table((await driver.call('scan')).map(({text,...i}:Item)=>({...i,length:text.length})))
-  const read=async()=>messages(await readText(driver,history,flags.includes('--vision')))
+  const read=async()=>messages(checkLayout(await readText(driver,history,flags.includes('--vision'),true)))
   if(mode==='read') return console.log(await read())
   if(mode!=='auto'||!flags.includes('--send')||!flags.includes('--calibrated')) throw Error('自动发送需要先核对消息区域、左右方向和输入框，再显式指定 --calibrated --send')
   if(flags.includes('--flow')) return runBusiness(driver,flags,reply)
@@ -230,11 +239,12 @@ export async function runFlowTarget(driver:Driver,options:FlowRunOptions){
   const readItems=async():Promise<Item[]>=>engine.recognize<Item>({
     area:history,
     method,
+    extra:{bubbles:true},
     accept:item=>(item.role==='Text'||item.role==='OCR')&&!!item.text.trim()
   })
   let monitored=''
   const read=async()=>{
-    const rows=messages(await readItems()).filter(row=>!MENU_LINE.test(row.text))
+    const rows=messages(checkLayout(await readItems())).filter(row=>!MENU_LINE.test(row.text))
     const key=JSON.stringify(rows)
     if(key!==monitored){
       monitored=key
