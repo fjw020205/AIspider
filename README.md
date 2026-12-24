@@ -73,7 +73,7 @@ python -m venv .venv
 | Python 单测 | `.\.venv\Scripts\python -B -m unittest discover -s tests` | `Ran 78 tests OK` |
 | 构建 | `npm.cmd run build` | 退出 0 |
 | 桌面冒烟 | `npm.cmd run desktop:smoke` | PASS 18 |
-| 项目巡检 | `npm.cmd run ops:check` | `PASS 7 / SKIP 0`（开发68 记录待提交；提交后保持） |
+| 项目巡检 | `npm.cmd run ops:check` | `PASS 7 / SKIP 0`（开发69 提交后实测） |
 | 发布包生成 | `npm.cmd run release` | 退出 0，已复制运行时生成 `release/AIspider-1.0.0/`（5470 文件 / 668.5 MB）并同步 `docs/测试报告.md`；本机隔离目录启动通过 |
 
 `npm.cmd test` 检查通信、目标加载、识别降级、模拟回复及发布/巡检逻辑。`tests/desktop.py` 会打开独立窗口并移动鼠标、输入测试文字，请勿抢占焦点，预期 UIA、mouse + keyboard + readback、MSS + OCR 三项 PASS（该脚本不在上面的自动巡检里）：
