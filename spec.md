@@ -1,3 +1,21 @@
+# AIspider｜T2 + M｜开发第66轮：引擎窗口聚焦等待重试与超时真实验证（D47-1 部分）
+
+## 范围
+- 用真实 worker 与普通 Edge 窗口（临时配置目录、打开 `https://example.com/`，非中通、非真实客服）验证 `createEngine(driver).locate(target,{mode:'focus',...})` 的等待、重试成功与超时失败两条路径。
+- 不修改业务代码，不连接真实客服、不发送消息。
+
+## 不做
+- 不验证中通专用浏览器归属、最大化一次与标签选择等中通专属 focus 分支；不接入或调用视觉模型（本机未配置视觉模型密钥）；不提交、不推送。
+
+## 验收
+- C66-1 等待并重试成功：先发起 `locate({title:'Edge|Chrome',className:'Chrome_WidgetWin_1',host:'example.com'},{mode:'focus',timeoutMs:20000,pollMs:500,retry:...})`，约 1.2 秒后启动临时 Edge 窗口；返回 `{"mode":"focus","attempts":3}`，耗时 3400 ms，日志 `窗口定位完成`。
+- C66-2 前台确认：成功后前台窗口为 Edge（`GetForegroundWindow` 标题 `无标题 - 用户配置 1 - Microsoft Edge`，地址栏匹配 `example.com`）。
+- C66-3 超时失败：目标 host `no-such-host.invalid`、`timeoutMs:1300`、`pollMs:300`，抛出 `等待目标窗口超时，停止且不重复操作`，耗时 1340 ms，无后续操作。
+- C66-4 清理与回归：临时 Edge 进程树与临时配置目录已删除；临时脚本/日志已删除；未改业务代码；`ops:check` 提交后保持 `PASS 7 / SKIP 0`。
+
+## 欠债
+- 中通专用浏览器 focus 分支（进程归属、最大化一次、标签切换）仍未真实验证；视觉模型识别仍未接入/未验证；D47-1 保持部分完成；开发66 文档未提交、未推送。
+
 # AIspider｜T2 + M｜开发第65轮：真实 DeepSeek 调用验证（D49-1 收尾）
 
 ## 范围
