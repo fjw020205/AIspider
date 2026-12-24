@@ -1,3 +1,21 @@
+# AIspider｜T2 + M｜开发第74轮：GitHub Actions CI 与标签自动发布（D50-2 部分）
+
+## 范围
+- 新增 `.github/workflows/ci.yml`：在 `windows-latest` 上运行 `test` 任务（Node 22、Python 3.12、`npm ci`、创建 `.venv` 并安装 `requirements.txt`、`npm.cmd test`、Python 全量 unittest、`npm.cmd run build`），触发条件为推送到 `main`、PR、`workflow_dispatch` 与 `v*` 标签。
+- 新增 `release` 任务（仅 `v*` 标签且 `test` 通过）：`npm.cmd run release -- --no-runtime --skip-smoke` 生成无运行时发布目录，压缩为 `AIspider-release.zip`，用内置 `GITHUB_TOKEN` 执行 `gh release create <tag> --generate-notes`。
+- 文档同步 CI 现状与未验证边界。
+
+## 不做
+- 不做安装包（exe/msi）、代码签名、自动更新；不改 `tools/release.ts`、`package.json` 版本与既有 `v1.0.0` tag/Release；CI 不运行 Electron 桌面冒烟（需要交互桌面会话）；不引入新依赖。
+
+## 验收
+- 提交推送后 GitHub Actions 的 `CI / test` 在 `main` 上实际运行并通过（`gh run view` 退出 0，Node/Python/构建三步成功）。
+- 本地 `npm.cmd run build` 仍退出 0、工作区干净、`ops:check` `PASS 7 / SKIP 0`。
+- 发布任务不创建新 tag、不实际发布；其语法由 GitHub 解析工作流成功间接确认，真实标签发布留待发版时验证。
+
+## 欠债
+- `release` 任务未在真实标签上执行；无安装包/签名/自动更新；CI 未运行桌面冒烟与真实中通验证；GitHub Release 资产为无运行时 zip，运行时仍需本机安装。
+
 # AIspider｜T2 + M｜开发第73轮：登录态快照 DPAPI 加密与旧文件迁移（D30-1）
 
 ## 范围

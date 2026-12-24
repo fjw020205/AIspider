@@ -1,0 +1,70 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - name: Install Node dependencies
+        run: npm ci
+      - name: Create Python environment
+        run: python -m venv .venv
+      - name: Install Python dependencies
+        run: |
+          .venv\Scripts\python.exe -m pip install --upgrade pip
+          .venv\Scripts\python.exe -m pip install -r requirements.txt
+      - name: Node tests
+        run: npm.cmd test
+      - name: Python tests
+        run: .venv\Scripts\python.exe -B -m unittest discover -s tests
+      - name: Build desktop
+        run: npm.cmd run build
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - name: Install Node dependencies
+        run: npm ci
+      - name: Create Python environment
+        run: python -m venv .venv
+      - name: Install Python dependencies
+        run: |
+          .venv\Scripts\python.exe -m pip install --upgrade pip
+          .venv\Scripts\python.exe -m pip install -r requirements.txt
+      - name: Build release directory
+        run: npm.cmd run release -- --no-runtime --skip-smoke
+      - name: Archive release directory
+        run: Compress-Archive -Path release\AIspider-* -DestinationPath AIspider-release.zip
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "${{ github.ref_name }}" AIspider-release.zip --generate-notes --title "${{ github.ref_name }}"
