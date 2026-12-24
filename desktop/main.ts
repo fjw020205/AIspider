@@ -1,14 +1,14 @@
 import {apps as production,builtins,registry,runBusinessFlow} from './apps.ts'
 import {spawn,execFile} from 'node:child_process'
 import {once} from 'node:events'
-import {rmSync,writeFileSync} from 'node:fs'
+import {readFileSync,rmSync,writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {loop} from '../src/loop.ts'
 import {modelKeys} from './modelKeys.ts'
 import {defaultModelLog,setModelLog} from '../src/modelLog.ts'
 import {createTaskStore,defaultTaskStore,MAX_ROWS,type TaskRecord} from '../src/taskStore.ts'
-import {readModelCalls} from '../src/modelLog.ts'
+import {clearModelCalls,exportModelCalls,readModelCalls,sanitizeModelLogFile} from '../src/modelLog.ts'
 import {app,BrowserWindow,ipcMain,dialog,safeStorage} from 'electron'
 import {fileURLToPath} from 'node:url'
 import {worker} from '../src/worker.ts'
@@ -69,7 +69,7 @@ if(smoke){
   setModelLog(smokeCalls)
   writeFileSync(smokeCalls,[
     {at:'2026-12-22T11:00:00.000Z',service:'Dify',operation:'check',appType:'workflow',endpoint:'https://api.dify.ai/v1/workflows/run',
-      input:'订单号：SF1234567890 手机号：13800138000',output:'OK',durationMs:120,tokens:1000,status:'ok'},
+      input:'订单号：SF1234567890 手机号：13800138000',output:'OK',durationMs:120,tokens:1000,inputTokens:700,outputTokens:300,status:'ok'},
     {at:'2026-12-22T11:00:01.000Z',service:'DeepSeek',operation:'check',appType:'chat',endpoint:'https://api.deepseek.com/chat/completions',
       input:'连接测试',durationMs:80,status:'error',error:'超时'}
   ].map(row=>JSON.stringify(row)).join('\n')+'\n','utf8')
@@ -148,6 +148,12 @@ else app.whenReady().then(async()=>{
         return
       case 'history': return tasks.list()
       case 'modelCalls': return readModelCalls()
+      case 'modelExport': return exportModelCalls()
+      case 'modelSanitize':
+      case 'modelClear': {
+        if(flow||wf||driver||checking) throw Error('任务运行中，暂不可清理调用记录')
+        return op==='modelSanitize'?sanitizeModelLogFile():clearModelCalls()
+      }
       case 'flowStart': {
         const plugin=apps.get(name)
         const profile=plugin.flow
@@ -384,10 +390,10 @@ else app.whenReady().then(async()=>{
     target.value='zhongtong'; target.dispatchEvent(new Event('change'))
     await Promise.resolve()
     const text=document.body.innerText
-    return text.includes('自动进入官网客服') && !text.includes('5 秒内切换前台') && document.querySelectorAll('aside button').length===4 &&
-      ['自动流程','咨询目标','快递单号（可选）','最大轮次','回复超时（秒）','实时执行监控','当前状态','执行步骤','识别区域','对话记录','历史任务与断点恢复','模型调用监控'].every(label=>text.includes(label)) &&
+    return text.includes('自动进入官网客服') && !text.includes('5 秒内切换前台') && document.querySelectorAll('aside button').length===7 &&
+      ['自动流程','咨询目标','快递单号（可选）','最大轮次','回复超时（秒）','实时执行监控','当前状态','执行步骤','识别区域','对话记录','历史任务与断点恢复','模型调用监控','导出 CSV','脱敏历史','清空记录'].every(label=>text.includes(label)) &&
       text.includes('调用 2 次') && text.includes('成功 1') && text.includes('拦截 0') && text.includes('错误 1') &&
-      text.includes('Token 1000') && text.includes('估算费用 ¥0.0010') && text.includes('平均耗时 100 ms') && text.includes('1000 Token · ¥0.0010') && text.includes('超时') &&
+      text.includes('Token 1000') && text.includes('输入 700 / 输出 300') && text.includes('估算费用 ¥0.0010') && text.includes('平均耗时 100 ms') && text.includes('输入 700 / 输出 300 Token · ¥0.0010') && text.includes('超时') &&
       text.includes('订单号：[已脱敏]') && !text.includes('SF1234567890') && !text.includes('13800138000') &&
       text.includes('X 20–97% / Y 22–74%') &&
       document.querySelectorAll('aside input').length===5 &&
@@ -444,25 +450,53 @@ else app.whenReady().then(async()=>{
     if(!box.includes('人工接管建议：页面或对话已变化，请核对当前页面与草稿，确认后再继续')) return {ok:false,step:'guide',box}
     if(!box.includes('结果：需人工接管 · 前台窗口改变，已停止（转人工 2 次，模型 1 次）')) return {ok:false,step:'result',box}
     if(box.includes('错误：')) return {ok:false,step:'duplicate-error',box}
-    if(document.querySelectorAll('aside button').length!==4||document.querySelectorAll('aside input').length!==5) return {ok:false,step:'controls'}
+    if(document.querySelectorAll('aside button').length!==7||document.querySelectorAll('aside input').length!==5) return {ok:false,step:'controls'}
     sel.value='smoke-task'; sel.dispatchEvent(new Event('change')); await wait(80)
     return {ok:true}
   })()`)
   if(!faultHistory.ok) throw Error('历史异常详情检查失败 '+faultHistory.step)
   console.log('PASS history fault details')
   const modelMonitor=await wc.executeJavaScript(`(async()=>{
+    const wait=ms=>new Promise(r=>setTimeout(r,ms))
     const data=await window.desk.modelCalls()
     if(!data||data.rows.length!==2) return {ok:false,step:'rows'}
     const s=data.summary
-    if(s.total!==2||s.ok!==1||s.blocked!==0||s.error!==1||s.tokens!==1000||Math.abs(s.cost-0.001)>1e-9||s.avgDurationMs!==100) return {ok:false,step:'summary',summary:s}
+    if(s.total!==2||s.ok!==1||s.blocked!==0||s.error!==1||s.tokens!==1000||s.inputTokens!==700||s.outputTokens!==300||Math.abs(s.cost-0.001)>1e-9||s.avgDurationMs!==100) return {ok:false,step:'summary',summary:s}
     const raw=JSON.stringify(data)
     if(raw.includes('SF1234567890')||raw.includes('13800138000')) return {ok:false,step:'sanitize'}
     if(!raw.includes('订单号：[已脱敏]')||!raw.includes('手机号：[已脱敏]')) return {ok:false,step:'mask'}
     const text=document.body.innerText
-    if(!text.includes('模型调用监控')||!text.includes('调用 2 次')||!text.includes('估算费用 ¥0.0010')||text.includes('SF1234567890')||text.includes('13800138000')) return {ok:false,step:'text'}
+    if(!text.includes('模型调用监控')||!text.includes('调用 2 次')||!text.includes('估算费用 ¥0.0010')||!text.includes('输入 700 / 输出 300')||text.includes('SF1234567890')||text.includes('13800138000')) return {ok:false,step:'text'}
+    const exportBtn=[...document.querySelectorAll('aside button')].find(b=>b.textContent==='导出 CSV')
+    if(!exportBtn) return {ok:false,step:'export-button'}
+    exportBtn.click()
+    for(let i=0;i<60&&!document.body.innerText.includes('模型调用记录已导出：');i++) await wait(20)
+    if(!document.body.innerText.includes('模型调用记录已导出：')||!document.body.innerText.includes('（2 条）')) return {ok:false,step:'export-log'}
+    const sanitize=()=>[...document.querySelectorAll('aside button')].find(b=>b.textContent==='脱敏历史'||b.textContent==='再点确认脱敏')
+    sanitize().click(); await wait(40)
+    if(!document.body.innerText.includes('再点确认脱敏')||document.body.innerText.includes('历史调用记录已脱敏清理')) return {ok:false,step:'sanitize-armed'}
+    sanitize().click()
+    for(let i=0;i<60&&!document.body.innerText.includes('历史调用记录已脱敏清理：');i++) await wait(20)
+    if(!document.body.innerText.includes('重写 2 条，丢弃无效 0 条，变更 1 条')) return {ok:false,step:'sanitize-log'}
     return {ok:true}
   })()`)
   if(!modelMonitor.ok) throw Error('模型调用监控检查失败 '+modelMonitor.step)
+  const rawCalls=readFileSync(smokeCalls,'utf8')
+  if(rawCalls.includes('SF1234567890')||rawCalls.includes('13800138000')||!rawCalls.includes('订单号：[已脱敏] 手机号：[已脱敏]')) throw Error('模型调用监控检查失败 sanitize-raw')
+  const modelClear=await wc.executeJavaScript(`(async()=>{
+    const wait=ms=>new Promise(r=>setTimeout(r,ms))
+    const clear=()=>[...document.querySelectorAll('aside button')].find(b=>b.textContent==='清空记录'||b.textContent==='再点确认清空')
+    clear().click(); await wait(40)
+    if(!document.body.innerText.includes('再点确认清空')) return {ok:false,step:'armed'}
+    const still=await window.desk.modelCalls()
+    if(!still||still.rows.length!==2) return {ok:false,step:'first-click'}
+    clear().click()
+    for(let i=0;i<60&&!document.body.innerText.includes('暂无调用记录');i++) await wait(20)
+    if(!document.body.innerText.includes('暂无调用记录')||!document.body.innerText.includes('模型调用记录已清空')) return {ok:false,step:'cleared'}
+    if(document.querySelectorAll('aside button').length!==7||document.querySelectorAll('aside input').length!==5) return {ok:false,step:'controls'}
+    return {ok:true}
+  })()`)
+  if(!modelClear.ok) throw Error('模型调用监控检查失败 clear-'+modelClear.step)
   console.log('PASS model call monitor')
   wc.send('flow',{kind:'error',message:'已进入中通登录页，请本人登录后继续',control:'running',status:'manual',issue:'登录失效',guide:'请在专用浏览器完成登录，核对客服页面后从历史任务继续'})
   const abnormalUi=await wc.executeJavaScript(`(async()=>{
@@ -471,7 +505,7 @@ else app.whenReady().then(async()=>{
     const text=document.body.innerText
     if(document.querySelector('header b')?.textContent!=='待人工接管') return {ok:false,step:'state'}
     if(!text.includes('异常安全暂停：登录失效')||!text.includes('异常类型')||!text.includes('人工接管建议')||!text.includes('请在专用浏览器完成登录')) return {ok:false,step:'text'}
-    if(document.querySelectorAll('aside button').length!==4||document.querySelectorAll('aside input').length!==5) return {ok:false,step:'controls'}
+    if(document.querySelectorAll('aside button').length!==7||document.querySelectorAll('aside input').length!==5) return {ok:false,step:'controls'}
     return {ok:true}
   })()`)
   if(!abnormalUi.ok) throw Error('异常人工接管展示检查失败 '+abnormalUi.step)

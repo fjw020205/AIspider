@@ -1,3 +1,23 @@
+# AIspider｜T2 + M｜开发第69轮：模型监控费用拆分、导出与历史脱敏清理（D44-1）
+
+## 范围
+- `src/modelLog.ts`：新增可选输入/输出 Token 记录字段（`inputTokens`/`outputTokens`）与拆分计价 `estimateCallCost`（输入/输出单价可用 `*_INPUT_PRICE_PER_MILLION`、`*_OUTPUT_PRICE_PER_MILLION` 覆盖，未设置时回落服务单价或默认单价；仅当输入与输出 Token 均已知时按拆分计价，否则按总 Token 估算）；`readModelCalls` 汇总输入/输出 Token 并在旧记录缺费用时按拆分或总量补算；新增 `exportModelCalls`（UTF-8 BOM CSV，脱敏字段，默认导出到日志同目录 `exports/`）、`sanitizeModelLogFile`（历史文件重写为脱敏有效行、丢弃坏行）、`clearModelCalls`（删除日志文件）。
+- `src/dify.ts`：DeepSeek 与 Dify 对话接口在服务返回 `prompt_tokens`/`completion_tokens` 时写入输入/输出 Token；未返回时保持只写总 Token。
+- 工作台 `desktop/preload.ts`/`desktop/main.ts`/`desktop/ui.ts`/`desktop/style.css`：模型调用监控区展示输入/输出 Token 与拆分费用；新增「导出 CSV」「脱敏历史」「清空记录」三个按钮，后两者需二次点击确认（首次点击仅改文案提示，二次点击才执行），操作结果写入运行日志并刷新监控。
+- `tests/model-maintenance.test.ts`：新增先红用例覆盖拆分计价与记录、CSV 导出、历史脱敏重写与清空；同步 `tests/model-monitor.test.ts` 汇总期望与 `desktop/main.ts` 冒烟断言。
+
+## 不做
+- 不接入真实计费对账接口，不承诺估算费用等于账单；不改变脱敏规则、单字段 1000 字符截断与模型请求/拦截/发送边界；不加密历史文件；不自动定时清理；不改登录、流程、任务历史、发布包与第二台机器项；不提交、不推送。
+
+## 验收
+- C69-1 单测先红后绿：`node --test tests/model-maintenance.test.ts` 在实现前因缺少 `estimateCallCost`/`exportModelCalls`/`sanitizeModelLogFile`/`clearModelCalls` 导出失败，实现后 `# tests 4 / # pass 4 / # fail 0`；`tests/model-monitor.test.ts` 汇总断言含输入/输出 Token 字段并全部通过。
+- C69-2 变异反向验证：临时令 `estimateCallCost` 忽略拆分单价（改用总 Token 估算）→ C69-1 用例失败；临时让 `sanitizeModelLogFile` 不脱敏直接写回 → C69-3 用例失败；恢复后均通过。
+- C69-3 真实本机验证：用临时日志文件（含未脱敏原文、坏行与一条已脱敏行）经工作台真实界面按钮完成「导出 CSV」→「脱敏历史（二次点击）」→「清空记录（二次点击）」，核对导出文件存在且无敏感原值、历史文件重写后无敏感原值、清空后日志文件消失且界面显示「暂无调用记录」；首次点击不执行清空/脱敏（仅文案变为确认提示）。
+- C69-4 回归：`npm.cmd test` 全量通过、Python 单测通过、`npm.cmd run build` 退出 0、`npm.cmd run desktop:smoke` 全部 PASS、`ops:check` 提交后 `PASS 7 / SKIP 0`。
+
+## 欠债
+- 费用仍为按单价估算，不区分缓存/推理等计费项、不对账；输入/输出 Token 仅在服务返回时记录，Dify 工作流若只返回总 Token 仍只按总量估算；历史脱敏清理需手动点击，不自动执行；导出文件为本地明文（已脱敏）不自动删除。
+
 # AIspider｜T2 + M｜开发第68轮：真实中通开场菜单过滤与非人工时间停止（D36-1/D55-1）
 
 ## 范围

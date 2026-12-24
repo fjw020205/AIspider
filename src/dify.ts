@@ -12,6 +12,16 @@ export async function post(base:string, key:string, path:string, payload:object)
 
 class OutputError extends Error {}
 
+function tokenUsage(dify:boolean,data:any){
+  const usage=dify?(data?.metadata?.usage??data?.usage):data?.usage
+  const rawTotal=dify?(data?.data?.total_tokens??usage?.total_tokens):usage?.total_tokens
+  return {
+    tokens:Number.isSafeInteger(rawTotal)?rawTotal as number:undefined,
+    inputTokens:Number.isSafeInteger(usage?.prompt_tokens)?usage.prompt_tokens as number:undefined,
+    outputTokens:Number.isSafeInteger(usage?.completion_tokens)?usage.completion_tokens as number:undefined
+  }
+}
+
 export function workflowOutput(data:any){
   if(!data?.data?.status) throw new OutputError('缺少工作流状态')
   if(data.data.status!=='succeeded') throw new OutputError('工作流执行失败或未完成，请查 Dify 运行日志')
@@ -39,6 +49,8 @@ export async function checkModel(name:string,providedKey?:string,onSuccess?:()=>
   const start=Date.now()
   let output:unknown
   let tokens:number|undefined
+  let inputTokens:number|undefined
+  let outputTokens:number|undefined
   try {
     const data= dify ? await post('https://api.dify.ai/v1',key,'/workflows/run',{
       inputs:{kefuinput:sample},user:'aispider-test',response_mode:'blocking'
@@ -49,18 +61,18 @@ export async function checkModel(name:string,providedKey?:string,onSuccess?:()=>
     if(data?.error || (!dify && (!message || typeof message!=='object' || Array.isArray(message)))) throw new OutputError('服务响应异常')
     output=dify?workflowOutput(data):message.content
     const issue=outputIssue(output)
-    const usage=dify?data.data.total_tokens:data.usage?.total_tokens
-    tokens=Number.isSafeInteger(usage)?usage:undefined
+    const usage=tokenUsage(dify,data)
+    tokens=usage.tokens; inputTokens=usage.inputTokens; outputTokens=usage.outputTokens
     writeModelLog({service:name,operation:'check',appType:dify?'workflow':'chat',endpoint,input:sample,
-      output:typeof output==='string'?output:undefined,durationMs:Date.now()-start,tokens,
+      output:typeof output==='string'?output:undefined,durationMs:Date.now()-start,tokens,inputTokens,outputTokens,
       status:issue?'blocked':'ok',issue:issue||undefined})
     return ['成功（连接）',onSuccess?.(),issue?`输出已拦截：${issue}`:'输出校验通过',
       `${Date.now()-start} ms`,typeof output==='string'?`输出 ${output.length} 字符`:'',
-      Number.isSafeInteger(usage)?`${usage} token`:'用量未返回'].filter(Boolean).join(' · ')
+      tokens!==undefined?`${tokens} token`:'用量未返回'].filter(Boolean).join(' · ')
   } catch(e){
     const reason=failureReason(e)
     writeModelLog({service:name,operation:'check',appType:dify?'workflow':'chat',endpoint,input:sample,
-      output:typeof output==='string'?output:undefined,durationMs:Date.now()-start,tokens,
+      output:typeof output==='string'?output:undefined,durationMs:Date.now()-start,tokens,inputTokens,outputTokens,
       status:'error',error:reason})
     return `失败 · ${reason} · ${Date.now()-start} ms`
   }
@@ -78,10 +90,12 @@ export async function workflowModel(prompt:string,service:'Dify'|'DeepSeek',prov
   const start=Date.now()
   let output:unknown
   let tokens:number|undefined
+  let inputTokens:number|undefined
+  let outputTokens:number|undefined
   let logged=false
   const record=(status:'ok'|'blocked'|'error',extra:{issue?:string;error?:string}={})=>{
     writeModelLog({service,operation:'workflow',appType:dify?'workflow':'chat',endpoint,input:prompt,
-      output:typeof output==='string'?output:undefined,durationMs:Date.now()-start,tokens,status,...extra})
+      output:typeof output==='string'?output:undefined,durationMs:Date.now()-start,tokens,inputTokens,outputTokens,status,...extra})
     logged=true
   }
   try{
@@ -93,8 +107,8 @@ export async function workflowModel(prompt:string,service:'Dify'|'DeepSeek',prov
     const message=data?.choices?.[0]?.message
     if(data?.error||(!dify&&(!message||typeof message!=='object'||Array.isArray(message)))) throw new OutputError('服务响应异常')
     output=dify?workflowOutput(data):message.content
-    const usage=dify?data?.data?.total_tokens:data?.usage?.total_tokens
-    tokens=Number.isSafeInteger(usage)?usage:undefined
+    const usage=tokenUsage(dify,data)
+    tokens=usage.tokens; inputTokens=usage.inputTokens; outputTokens=usage.outputTokens
     const issue=outputIssue(output)
     if(issue){
       record('blocked',{issue})
@@ -139,10 +153,12 @@ export function conversation(){
     let endpoint=''
     let output:unknown
     let tokens:number|undefined
+    let inputTokens:number|undefined
+    let outputTokens:number|undefined
     let logged=false
     const record=(status:'ok'|'blocked'|'error',extra:{issue?:string;error?:string}={})=>{
       writeModelLog({service:'Dify',operation:'reply',appType:type,endpoint,input:query,
-        output:typeof output==='string'?output:undefined,durationMs:Date.now()-start,tokens,status,...extra})
+        output:typeof output==='string'?output:undefined,durationMs:Date.now()-start,tokens,inputTokens,outputTokens,status,...extra})
       logged=true
     }
     try {
@@ -153,8 +169,8 @@ export function conversation(){
       const data=await post(base.replace(/\/(v1\/?)?$/,'')+'/v1',key,path,{...payload,user:'aispider',response_mode:'blocking'})
       const raw=type==='workflow'?workflowOutput(data):data.answer
       output=raw
-      const usage=type==='workflow'?data?.data?.total_tokens:data?.usage?.total_tokens
-      tokens=Number.isSafeInteger(usage)?usage:undefined
+      const usage=tokenUsage(true,data)
+      tokens=usage.tokens; inputTokens=usage.inputTokens; outputTokens=usage.outputTokens
       const issue=outputIssue(raw)
       if(issue){
         record('blocked',{issue})

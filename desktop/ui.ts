@@ -57,10 +57,35 @@ async function refreshHistory(){
   } catch {/* 历史暂不可用，不阻断主流程 */}
 }
 const modelCalls=shallowRef<{rows:ModelCallRow[],summary:ModelCallSummary}>({
-  rows:[],summary:{total:0,ok:0,blocked:0,error:0,tokens:0,cost:0,avgDurationMs:0}
+  rows:[],summary:{total:0,ok:0,blocked:0,error:0,tokens:0,inputTokens:0,outputTokens:0,cost:0,avgDurationMs:0}
 })
 async function refreshModelCalls(){
   try {modelCalls.value=await api.modelCalls()} catch {/* 监控暂不可用，不阻断主流程 */}
+}
+const modelConfirm=ref<''|'sanitize'|'clear'>('')
+async function exportModelLog(){
+  try{
+    const result=await api.modelExport()
+    log(`模型调用记录已导出：${result.path}（${result.rows} 条）`)
+  }catch{log('导出模型调用记录失败，请检查本机文件权限')}
+}
+async function sanitizeModelLog(){
+  if(modelConfirm.value!=='sanitize'){modelConfirm.value='sanitize'; return}
+  modelConfirm.value=''
+  try{
+    const result=await api.modelSanitize()
+    log(`历史调用记录已脱敏清理：重写 ${result.rewritten} 条，丢弃无效 ${result.dropped} 条，变更 ${result.changed} 条`)
+  }catch{log('脱敏清理历史调用记录失败')}
+  void refreshModelCalls()
+}
+async function clearModelLog(){
+  if(modelConfirm.value!=='clear'){modelConfirm.value='clear'; return}
+  modelConfirm.value=''
+  try{
+    const removed=await api.modelClear()
+    log(removed?'模型调用记录已清空':'没有可清空的调用记录')
+  }catch{log('清空模型调用记录失败')}
+  void refreshModelCalls()
 }
 const modelStatus:Record<string,string>={ok:'成功',blocked:'拦截',error:'错误'}
 const modelTime=(iso:string)=>{const t=new Date(iso);return Number.isNaN(t.getTime())?'-':t.toLocaleTimeString('zh-CN',{hour12:false})}
@@ -94,6 +119,7 @@ function choose(id:string){
   flowPaused.value=false
   flowResult.value=undefined
   flowChecked.value=false
+  modelConfirm.value=''
   resetMonitor()
   const entry=current()
   scenario.value='simulation' in entry&&entry.simulation?Object.keys(entry.simulation.scenarios)[0]:''
@@ -661,16 +687,21 @@ createApp({setup(){
           h('div',{class:'metric ok'},`成功 ${mcSummary.ok}`),
           h('div',{class:'metric blocked'},`拦截 ${mcSummary.blocked}`),
           h('div',{class:'metric error'},`错误 ${mcSummary.error}`),
-          h('div',{class:'metric tokens'},`Token ${mcSummary.tokens}`),
+          h('div',{class:'metric tokens'},`Token ${mcSummary.tokens} · 输入 ${mcSummary.inputTokens} / 输出 ${mcSummary.outputTokens}`),
           h('div',{class:'metric cost'},`估算费用 ¥${mcSummary.cost.toFixed(4)}`),
           h('div',{class:'metric duration'},`平均耗时 ${mcSummary.avgDurationMs} ms`)
+        ]),
+        h('div',{class:'monitor-actions'},[
+          button('导出 CSV',exportModelLog,busy||!!checking.value),
+          button(modelConfirm.value==='sanitize'?'再点确认脱敏':'脱敏历史',sanitizeModelLog,busy||!!checking.value),
+          button(modelConfirm.value==='clear'?'再点确认清空':'清空记录',clearModelLog,busy||!!checking.value)
         ]),
         mc.rows.length?h('div',{class:'monitor-list'},mc.rows.slice(0,5).map(row=>h('div',{class:`monitor-row ${row.status}`},[
           h('div',{class:'monitor-row-top'},[
             h('div',{class:'monitor-kind'},`${modelTime(row.at)} · ${row.service} · ${row.operation}`),
             h('div',{class:`monitor-badge ${row.status}`},modelStatus[row.status]??row.status)
           ]),
-          h('div',{class:'monitor-meta'},`${row.durationMs} ms${row.tokens!==undefined?' · '+row.tokens+' Token':''} · ¥${row.cost.toFixed(4)}`),
+          h('div',{class:'monitor-meta'},`${row.durationMs} ms${row.inputTokens!==undefined&&row.outputTokens!==undefined?` · 输入 ${row.inputTokens} / 输出 ${row.outputTokens} Token`:row.tokens!==undefined?' · '+row.tokens+' Token':''} · ¥${row.cost.toFixed(4)}`),
           h('div',{class:'monitor-input'},row.input),
           row.issue||row.error?h('div',{class:'monitor-issue'},row.issue??row.error):null
         ]))):h('div',{class:'monitor-empty'},'暂无调用记录')

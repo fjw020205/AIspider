@@ -1,4 +1,4 @@
-import {appendFileSync,mkdirSync,readFileSync} from 'node:fs'
+import {appendFileSync,existsSync,mkdirSync,readFileSync,renameSync,rmSync,writeFileSync} from 'node:fs'
 import {homedir} from 'node:os'
 import {dirname,join} from 'node:path'
 
@@ -30,12 +30,33 @@ export function sanitizeCallText(text:string){
     .slice(0,MAX_TEXT)
 }
 
+function pricePerMillion(service:string,kind:'INPUT'|'OUTPUT'|'',env:NodeJS.ProcessEnv){
+  const upper=service.toUpperCase()
+  const keys=kind?[`${upper}_${kind}_PRICE_PER_MILLION`,`${upper}_PRICE_PER_MILLION`]:[`${upper}_PRICE_PER_MILLION`]
+  for(const key of keys){
+    const custom=env[key]?.trim()
+    if(!custom) continue
+    const parsed=Number(custom)
+    if(Number.isFinite(parsed)&&parsed>=0) return parsed
+  }
+  return DEFAULT_PRICES[service]??0
+}
+
 export function estimateCost(service:string,tokens?:number,env:NodeJS.ProcessEnv=process.env){
   if(typeof tokens!=='number'||!Number.isFinite(tokens)||tokens<=0) return 0
-  const custom=env[`${service.toUpperCase()}_PRICE_PER_MILLION`]?.trim()
-  const parsed=custom?Number(custom):NaN
-  const rate=Number.isFinite(parsed)&&parsed>=0?parsed:DEFAULT_PRICES[service]??0
-  return Number(((tokens*rate)/1_000_000).toFixed(6))
+  return Number(((tokens*pricePerMillion(service,'',env))/1_000_000).toFixed(6))
+}
+
+export function estimateCallCost(service:string,tokens?:number,inputTokens?:number,outputTokens?:number,env:NodeJS.ProcessEnv=process.env){
+  if(typeof inputTokens==='number'&&Number.isFinite(inputTokens)&&inputTokens>=0&&typeof outputTokens==='number'&&Number.isFinite(outputTokens)&&outputTokens>=0){
+    const cost=(inputTokens*pricePerMillion(service,'INPUT',env)+outputTokens*pricePerMillion(service,'OUTPUT',env))/1_000_000
+    return Number(cost.toFixed(6))
+  }
+  return estimateCost(service,tokens,env)
+}
+
+function tokenCount(value:unknown){
+  return Number.isSafeInteger(value)&&(value as number)>0?value as number:undefined
 }
 
 export function writeModelLog(entry:{
@@ -47,6 +68,8 @@ export function writeModelLog(entry:{
   output?:string
   durationMs:number
   tokens?:number
+  inputTokens?:number
+  outputTokens?:number
   status:'ok'|'blocked'|'error'
   issue?:string
   error?:string
@@ -54,13 +77,16 @@ export function writeModelLog(entry:{
   if(!target) return
   try {
     mkdirSync(dirname(target),{recursive:true})
+    const inputTokens=tokenCount(entry.inputTokens), outputTokens=tokenCount(entry.outputTokens)
     const row={
       at:new Date().toISOString(),
       ...entry,
+      ...(inputTokens!==undefined?{inputTokens}:{}),
+      ...(outputTokens!==undefined?{outputTokens}:{}),
       input:sanitizeCallText(entry.input),
       output:entry.output===undefined?undefined:sanitizeCallText(entry.output),
       error:entry.error===undefined?undefined:sanitizeCallText(entry.error),
-      cost:estimateCost(entry.service,entry.tokens),
+      cost:estimateCallCost(entry.service,entry.tokens,inputTokens,outputTokens),
       currency:'CNY'
     }
     appendFileSync(target,JSON.stringify(row)+'\n','utf8')
@@ -79,6 +105,8 @@ export type ModelCallRow={
   output?:string
   durationMs:number
   tokens?:number
+  inputTokens?:number
+  outputTokens?:number
   cost:number
   currency:string
   status:string
@@ -92,14 +120,44 @@ export type ModelCallSummary={
   blocked:number
   error:number
   tokens:number
+  inputTokens:number
+  outputTokens:number
   cost:number
   avgDurationMs:number
 }
 
-export function readModelCalls(file?:string,limit=20):{rows:ModelCallRow[],summary:ModelCallSummary}{
-  const path=file??target
-  const empty:ModelCallSummary={total:0,ok:0,blocked:0,error:0,tokens:0,cost:0,avgDurationMs:0}
-  if(!path) return {rows:[],summary:empty}
+const emptySummary=():ModelCallSummary=>({total:0,ok:0,blocked:0,error:0,tokens:0,inputTokens:0,outputTokens:0,cost:0,avgDurationMs:0})
+
+function parseRow(raw:any,seq:number){
+  if(!raw||typeof raw!=='object'||Array.isArray(raw)||typeof raw.service!=='string'||typeof raw.status!=='string') return undefined
+  const tokens=tokenCount(raw.tokens)
+  const inputTokens=tokenCount(raw.inputTokens)
+  const outputTokens=tokenCount(raw.outputTokens)
+  const cost=typeof raw.cost==='number'&&Number.isFinite(raw.cost)&&raw.cost>=0?raw.cost:estimateCallCost(raw.service,tokens,inputTokens,outputTokens)
+  const row:ModelCallRow & {seq:number}={
+    at:typeof raw.at==='string'?raw.at:'',
+    service:raw.service,
+    operation:typeof raw.operation==='string'?raw.operation:'',
+    endpoint:typeof raw.endpoint==='string'?raw.endpoint:'',
+    input:sanitizeCallText(typeof raw.input==='string'?raw.input:''),
+    durationMs:typeof raw.durationMs==='number'&&Number.isFinite(raw.durationMs)&&raw.durationMs>=0?raw.durationMs:0,
+    cost,
+    currency:typeof raw.currency==='string'&&raw.currency.trim()?raw.currency:'CNY',
+    status:raw.status,
+    seq:seq++
+  }
+  if(typeof raw.appType==='string') row.appType=raw.appType
+  if(typeof raw.output==='string') row.output=sanitizeCallText(raw.output)
+  if(tokens!==undefined) row.tokens=tokens
+  if(inputTokens!==undefined) row.inputTokens=inputTokens
+  if(outputTokens!==undefined) row.outputTokens=outputTokens
+  if(typeof raw.issue==='string') row.issue=raw.issue
+  if(typeof raw.error==='string') row.error=sanitizeCallText(raw.error)
+  return row
+}
+
+function collect(path:string){
+  const empty:ModelCallSummary=emptySummary()
   let content:string
   try { content=readFileSync(path,'utf8') } catch { return {rows:[],summary:empty} }
   const all:(ModelCallRow & {seq:number})[]=[]
@@ -108,40 +166,31 @@ export function readModelCalls(file?:string,limit=20):{rows:ModelCallRow[],summa
     if(!line.trim()) continue
     let raw:any
     try { raw=JSON.parse(line) } catch { continue }
-    if(!raw||typeof raw!=='object'||Array.isArray(raw)||typeof raw.service!=='string'||typeof raw.status!=='string') continue
-    const tokens=Number.isSafeInteger(raw.tokens)&&raw.tokens>0?raw.tokens:undefined
-    const cost=typeof raw.cost==='number'&&Number.isFinite(raw.cost)&&raw.cost>=0?raw.cost:estimateCost(raw.service,tokens)
-    const row:ModelCallRow & {seq:number}={
-      at:typeof raw.at==='string'?raw.at:'',
-      service:raw.service,
-      operation:typeof raw.operation==='string'?raw.operation:'',
-      endpoint:typeof raw.endpoint==='string'?raw.endpoint:'',
-      input:sanitizeCallText(typeof raw.input==='string'?raw.input:''),
-      durationMs:typeof raw.durationMs==='number'&&Number.isFinite(raw.durationMs)&&raw.durationMs>=0?raw.durationMs:0,
-      cost,
-      currency:typeof raw.currency==='string'&&raw.currency.trim()?raw.currency:'CNY',
-      status:raw.status,
-      seq:seq++
-    }
-    if(typeof raw.appType==='string') row.appType=raw.appType
-    if(typeof raw.output==='string') row.output=sanitizeCallText(raw.output)
-    if(tokens!==undefined) row.tokens=tokens
-    if(typeof raw.issue==='string') row.issue=raw.issue
-    if(typeof raw.error==='string') row.error=sanitizeCallText(raw.error)
-    all.push(row)
+    const row=parseRow(raw,seq)
+    if(row){ all.push(row); seq++ }
   }
-  const summary:ModelCallSummary={total:all.length,ok:0,blocked:0,error:0,tokens:0,cost:0,avgDurationMs:0}
+  const summary:ModelCallSummary=emptySummary()
+  summary.total=all.length
   let duration=0
   for(const row of all){
     if(row.status==='ok') summary.ok++
     else if(row.status==='blocked') summary.blocked++
     else if(row.status==='error') summary.error++
     summary.tokens+=row.tokens??0
+    summary.inputTokens+=row.inputTokens??0
+    summary.outputTokens+=row.outputTokens??0
     summary.cost+=row.cost
     duration+=row.durationMs
   }
   summary.cost=Number(summary.cost.toFixed(6))
   summary.avgDurationMs=all.length?Math.round(duration/all.length):0
+  return {rows:all,summary}
+}
+
+export function readModelCalls(file?:string,limit=20):{rows:ModelCallRow[],summary:ModelCallSummary}{
+  const path=file??target
+  if(!path) return {rows:[],summary:emptySummary()}
+  const {rows:all,summary}=collect(path)
   const max=Math.min(100,Math.max(1,Number.isFinite(limit)?Math.trunc(limit):20))
   const sorted=[...all].sort((a,b)=>{
     const at=Date.parse(a.at), bt=Date.parse(b.at)
@@ -149,4 +198,69 @@ export function readModelCalls(file?:string,limit=20):{rows:ModelCallRow[],summa
     return bv-av||b.seq-a.seq
   })
   return {rows:sorted.slice(0,max).map(({seq:_,...row})=>row),summary}
+}
+
+function csvCell(value:string){
+  return /[",\r\n]/.test(value)?'"'+value.replace(/"/g,'""')+'"':value
+}
+
+export function exportModelCalls(file?:string,dest?:string){
+  const path=file??target
+  if(!path) throw Error('调用记录路径不可用，无法导出')
+  const {rows}=collect(path)
+  const now=new Date(), pad=(n:number)=>String(n).padStart(2,'0')
+  const stamp=`${now.getFullYear()}${pad(now.getMonth()+1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`
+  const out=dest??join(dirname(path),'exports',`model-calls-${stamp}.csv`)
+  mkdirSync(dirname(out),{recursive:true})
+  const lines=[['时间','服务','操作','应用类型','端点','状态','耗时ms','Token','输入Token','输出Token','费用','币种','输入','输出','拦截或错误原因'].map(csvCell).join(',')]
+  for(const row of rows){
+    lines.push([
+      row.at,row.service,row.operation,row.appType??'',row.endpoint,row.status,String(row.durationMs),
+      row.tokens===undefined?'':String(row.tokens),
+      row.inputTokens===undefined?'':String(row.inputTokens),
+      row.outputTokens===undefined?'':String(row.outputTokens),
+      String(row.cost),row.currency,row.input,row.output??'',row.issue??row.error??''
+    ].map(csvCell).join(','))
+  }
+  writeFileSync(out,'\uFEFF'+lines.join('\r\n')+'\r\n','utf8')
+  return {path:out,rows:rows.length}
+}
+
+export function sanitizeModelLogFile(file?:string){
+  const path=file??target
+  const result={rewritten:0,dropped:0,changed:0}
+  if(!path) return result
+  let content:string
+  try { content=readFileSync(path,'utf8') } catch { return result }
+  const out:string[]=[]
+  for(const line of content.split(/\r?\n/)){
+    if(!line.trim()) continue
+    let raw:any
+    try { raw=JSON.parse(line) } catch { result.dropped++; continue }
+    if(!raw||typeof raw!=='object'||Array.isArray(raw)||typeof raw.service!=='string'||typeof raw.status!=='string'){ result.dropped++; continue }
+    const next={...raw}
+    let dirty=false
+    for(const key of ['input','output','error']){
+      if(typeof next[key]==='string'){
+        const clean=sanitizeCallText(next[key])
+        if(clean!==next[key]){ next[key]=clean; dirty=true }
+      }
+    }
+    if(dirty) result.changed++
+    out.push(JSON.stringify(next))
+    result.rewritten++
+  }
+  if(result.changed||result.dropped){
+    const tmp=`${path}.tmp-${process.pid}`
+    writeFileSync(tmp,out.length?out.join('\n')+'\n':'','utf8')
+    renameSync(tmp,path)
+  }
+  return result
+}
+
+export function clearModelCalls(file?:string){
+  const path=file??target
+  if(!path||!existsSync(path)) return false
+  rmSync(path,{force:true})
+  return true
 }

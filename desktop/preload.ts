@@ -7,6 +7,8 @@ import type {ModelCallRow,ModelCallSummary} from '../src/modelLog.ts'
 import type {WorkflowResult,WorkflowStep} from '../src/workflow.ts'
 import type {SavedWorkflow} from '../src/workflowStore.ts'
 export type ModelCallMonitor={rows:ModelCallRow[],summary:ModelCallSummary}
+export type ModelCallExport={path:string,rows:number}
+export type ModelCallSanitize={rewritten:number,dropped:number,changed:number}
 export type WorkflowConfig={steps:WorkflowStep[],mode:'read'|'operate',confirmed:boolean}
 export type WorkflowEvent=
   |{kind:'log',message:string}
@@ -30,6 +32,9 @@ const api={
   next:():Promise<Frame>=>ipcRenderer.invoke('desk','next'),
   history:():Promise<TaskRecord[]>=>ipcRenderer.invoke('desk','history'),
   modelCalls:():Promise<ModelCallMonitor>=>ipcRenderer.invoke('desk','modelCalls'),
+  modelExport:():Promise<ModelCallExport>=>ipcRenderer.invoke('desk','modelExport'),
+  modelSanitize:():Promise<ModelCallSanitize>=>ipcRenderer.invoke('desk','modelSanitize'),
+  modelClear:():Promise<boolean>=>ipcRenderer.invoke('desk','modelClear'),
   flowStart:(name:Target,config:FlowConfig):Promise<boolean>=>ipcRenderer.invoke('desk','flowStart',name,'auto',config),
   flowControl:(name:Target,action:'pause'|'resume'|'stop'|'takeover'):Promise<string>=>ipcRenderer.invoke('desk','flowControl',name,action),
   onWorkflow:(listen:(event:WorkflowEvent)=>void)=>{ipcRenderer.on('workflow',(_,event:WorkflowEvent)=>listen(event))},
