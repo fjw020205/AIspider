@@ -213,6 +213,7 @@ export async function runFlow(port: FlowPort, opts: FlowOptions): Promise<FlowRe
     log(`收到客服消息：${reply}`)
     const kind = classifyAgent(reply)
     if (kind === 'verify') return result('manual', '客服索要验证码或密码，停止自动发送，请人工接管', '人工接管')
+    if (kind === 'offline') return result('manual', '当前非人工服务时间，未接通人工客服，请人工服务时间再试', '人工接管')
     if (kind === 'pending') {
       log('正在转接或排队中，不重复发送人工客服')
       continue

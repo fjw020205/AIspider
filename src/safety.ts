@@ -9,12 +9,13 @@ const COMMIT = /(?:保证|承诺|绝对|包赔|一定(?:会|能|给)|必须给|�
 const PRIVACY = /(?:手机号|身份证|银行卡|密码|验证码|住址|家庭地址)/u
 
 const HUMAN_CONNECTED = /(?:人工客服(?:已)?接入|已接入人工|已为您转接(?:到)?人工|转接(?:人工)?成功|人工客服为您服务|人工服务(?:已|为您)|客服专员|专属客服|客服代表|工号|我是人工|很高兴为您(?:服务|效劳))/u
+const HUMAN_OFFLINE = /(?:非人工(?:服务)?时间|人工服务时间[:：]?\s*\d{1,2}[:：]\d{2}|暂时?无法(?:帮您)?接通人工)/u
 const TRANSFER_PENDING = /(?:正在(?:为您)?转接|转接中|排队中|请稍候.*人工|人工客服.*(?:繁忙|排队))/u
 const VERIFY = /(?:验证码|校验码|短信验证|支付密码|交易密码|密码)/u
 const BOT = /(?:小通|智能客服|机器人|自动回复|AI客服|请问有什么可以帮|有什么可以为您效劳|您可以先输入|请提供(?:快递)?单号|请(?:输入|提供).*运单号|根据单号查物流|猜你想问|为您查询处理|亲亲)/iu
 const GENERIC_HUMAN_GREETING = /(?:请问有什么(?:可以|能)帮(?:您|你)|您好.*为您服务)/u
 
-export type AgentKind = 'human' | 'verify' | 'pending' | 'bot' | 'unknown'
+export type AgentKind = 'human' | 'verify' | 'pending' | 'offline' | 'bot' | 'unknown'
 
 export function inputIssue(text: string) {
   const value = text.normalize('NFKC')
@@ -44,6 +45,7 @@ export function draftIssue(text: string) {
 export function classifyAgent(text: string): AgentKind {
   const value = text.trim()
   if (VERIFY.test(value)) return 'verify'
+  if (HUMAN_OFFLINE.test(value)) return 'offline'
   if (HUMAN_CONNECTED.test(value)) return 'human'
   if (TRANSFER_PENDING.test(value)) return 'pending'
   if (BOT.test(value)) return 'bot'

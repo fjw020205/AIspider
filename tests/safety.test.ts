@@ -51,6 +51,7 @@ test('客服类型判断：人工、机器人、转接中、验证码、未知',
   assert.equal(classifyAgent('亲亲，正在为您转接人工客服，请稍候'), 'pending')
   assert.equal(classifyAgent('您好，有什么可以为您效劳的呢？'), 'bot')
   assert.equal(classifyAgent('请提供验证码'), 'verify')
+  assert.equal(classifyAgent('很抱歉，现在是非人工时间，暂时无法帮您接通人工客服\n（人工服务时间：8:30-21:00）'), 'offline')
   assert.equal(classifyAgent('今天天气不错'), 'unknown')
 })
 

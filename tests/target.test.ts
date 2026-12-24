@@ -232,6 +232,38 @@ test('真实小通快速回复：未知侧猜你想问菜单行跳过并保留�
   ])
   assert.equal(turn?.reply,'嘻嘻您好呀，我是小通~请问有什么可以帮到您？')
 })
+test('真实客服页：开场前快速回复菜单加载不阻断首次发送',async()=>{
+  const menu=[
+    {role:'Text',x:.3,y:.3,text:'查件'},
+    {role:'Text',x:.3,y:.35,text:'费用'},
+    {role:'Text',x:.3,y:.4,text:'寄件'},
+    {role:'Text',x:.3,y:.45,text:'会员'},
+    {role:'Text',x:.3,y:.5,text:'查询网点电话'},
+    {role:'Text',x:.3,y:.55,text:'不送货上门'},
+    {role:'Text',x:.3,y:.6,text:'网点态度差'},
+    {role:'Text',x:.3,y:.65,text:'快递丢失'}
+  ]
+  const sent={role:'Text',x:.8,y:.6,text:'人工客服'}
+  const bot=[
+    {role:'Text',x:.3,y:.7,text:'很抱歉，现在是非人工时间，暂时无法帮您接通人工客服'},
+    {role:'Text',x:.3,y:.75,text:'（人工服务时间：8:30-21:00），'},
+    {role:'Text',x:.3,y:.8,text:'您有什么问题也可以告诉小通，小通乐意为您排忧解难~'}
+  ]
+  const frames:any[][]=[[],menu,menu,[...menu,sent],[sent,...bot],[sent,...bot]]
+  let scans=0,clicks=0
+  const driver={async call(action:string,args?:any){
+    if(action==='bind'||action==='type') return true
+    if(action==='click'){clicks++;assert.equal(args.expectedDraft,'人工客服');return true}
+    if(action==='scan'){return (frames[Math.min(scans++,frames.length-1)]).map(item=>({...item}))}
+    throw Error('未预期动作：'+action)
+  }}
+  const result=await runFlowTarget(driver,{goal:'转人工咨询网点电话',method:'uia',timeoutMs:3000,log:()=>{}})
+  assert.equal(clicks,1)
+  assert.deepEqual(result.sent,['人工客服'])
+  assert.equal(result.transferAttempts,1)
+  assert.equal(result.status,'manual')
+  assert.match(result.reason,/非人工服务时间/)
+})
 test('真实客服页：页面级转接提示与坐席接起信号参与人工判定，坐席卡片不误判异常',()=>{
   const self=row('self','人工客服')
   const pending=agentReply([self],[self,row('unknown','正在为您转接人工客服，耐心等待哟')])
