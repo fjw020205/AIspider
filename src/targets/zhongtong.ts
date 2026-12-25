@@ -34,6 +34,19 @@ export function checkLayout<T extends Pick<Item,'clipped'|'hint'|'x'>>(rows:T[])
   }
   return rows
 }
+const LAYOUT_RETRY_LIMIT=3
+const LAYOUT_RETRY_MS=400
+export async function readChecked<T extends Item>(readItems:()=>Promise<T[]>){
+  for(let attempt=0;;attempt++){
+    const rows=await readItems()
+    try{return checkLayout(rows)}
+    catch(error){
+      const conflict=rows.some(row=>(row.hint==='客服'&&row.x>.69)||(row.hint==='我方'&&row.x<.48))
+      if(attempt>=LAYOUT_RETRY_LIMIT-1||conflict||!rows.some(row=>row.clipped)) throw error
+      await new Promise(resolve=>setTimeout(resolve,LAYOUT_RETRY_MS))
+    }
+  }
+}
 type Row=ReturnType<typeof messages>[number]
 const TIME_LINE=/^\d{1,2}月\d{1,2}日(?:\s*\d{1,2}:\d{2})?$/u
 const STATUS_LINE=/^(?:中通\S{1,8}(?:\s+(?:在线客服|人工客服))?|在线客服|人工客服)$/u
@@ -176,7 +189,7 @@ export async function run(driver:Driver,mode:string,flags:string[],reply=convers
   if(mode===launchMode) return enter(driver,console.log,'start')
   await driver.call('bind',{target})
   if(mode==='probe') return console.table((await driver.call('scan')).map(({text,...i}:Item)=>({...i,length:text.length})))
-  const read=async()=>messages(checkLayout(await readText(driver,history,flags.includes('--vision'),true)))
+  const read=async()=>messages(await readChecked(()=>readText(driver,history,flags.includes('--vision'),true)))
   if(mode==='read') return console.log(await read())
   if(mode!=='auto'||!flags.includes('--send')||!flags.includes('--calibrated')) throw Error('自动发送需要先核对消息区域、左右方向和输入框，再显式指定 --calibrated --send')
   if(flags.includes('--flow')) return runBusiness(driver,flags,reply)
@@ -244,7 +257,7 @@ export async function runFlowTarget(driver:Driver,options:FlowRunOptions){
   })
   let monitored=''
   const read=async()=>{
-    const rows=messages(checkLayout(await readItems())).filter(row=>!MENU_LINE.test(row.text))
+    const rows=messages(await readChecked(readItems)).filter(row=>!MENU_LINE.test(row.text))
     const key=JSON.stringify(rows)
     if(key!==monitored){
       monitored=key

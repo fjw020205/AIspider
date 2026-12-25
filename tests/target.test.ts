@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {load,readText} from '../src/targets.ts'
 import {conversation} from '../src/dify.ts'
-import {run,runFlowTarget,alignHistory,sameHistory,sentBaseline,agentReply,checkLayout} from '../src/targets/zhongtong.ts'
+import {run,runFlowTarget,alignHistory,sameHistory,sentBaseline,agentReply,checkLayout,readChecked} from '../src/targets/zhongtong.ts'
 test('启动从官网进入客服，只点击一次，已有客服时直接复用',async()=>{
   for(const existing of [true,false]){
     const actions:string[]=[]
@@ -462,4 +462,38 @@ test('D33-1 布局守卫：气泡截断或方向冲突时明确停止并提示�
   assert.deepEqual(result.sent,[])
   await assert.rejects(()=>run(driver,'read',[]),/页面布局或缩放与校准不一致/)
   assert.ok(scanArgs.length>=2&&scanArgs.every(args=>args.bubbles===true),JSON.stringify(scanArgs))
+})
+test('D33-1 布局守卫：转接过渡瞬态截断恢复后继续读取',async()=>{
+  const clipped={role:'Text',x:.3,y:.3,text:'长消息',hint:'客服',clipped:true}
+  const clean={role:'Text',x:.3,y:.3,text:'客服消息',hint:'客服'}
+  let scans=0
+  const driver={async call(action:string){
+    if(action==='bind') return true
+    if(action==='scan'){scans++;return [scans<=2?{...clipped}:{...clean}]}
+    throw Error('未预期动作：'+action)
+  }}
+  const rows=await readChecked(async()=>driver.call('scan',{area:[.2,.22,.97,.74],bubbles:true}))
+  assert.equal(scans,3)
+  assert.equal(rows.length,1)
+  assert.equal(rows[0].text,'客服消息')
+})
+test('D33-1 布局守卫：持续截断重试上限后仍停止',async()=>{
+  let scans=0
+  const driver={async call(action:string){
+    if(action==='bind') return true
+    if(action==='scan'){scans++;return [{role:'Text',x:.3,y:.3,text:'长消息',hint:'客服',clipped:true}]}
+    throw Error('未预期动作：'+action)
+  }}
+  await assert.rejects(()=>readChecked(async()=>driver.call('scan',{area:[.2,.22,.97,.74],bubbles:true})),/页面布局或缩放与校准不一致/)
+  assert.equal(scans,3)
+})
+test('D33-1 布局守卫：方向提示冲突立即停止不重试',async()=>{
+  let scans=0
+  const driver={async call(action:string){
+    if(action==='bind') return true
+    if(action==='scan'){scans++;return [{role:'Text',x:.8,y:.5,text:'我方消息',hint:'客服'}]}
+    throw Error('未预期动作：'+action)
+  }}
+  await assert.rejects(()=>readChecked(async()=>driver.call('scan',{area:[.2,.22,.97,.74],bubbles:true})),/页面布局或缩放与校准不一致/)
+  assert.equal(scans,1)
 })
