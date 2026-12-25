@@ -66,7 +66,7 @@ const ISSUE_GUIDE: Record<IssueKind, string> = {
 export function classifyIssue(reason: string): IssueKind {
   const text = reason.normalize('NFKC')
   if (/登录|状态未知/u.test(text)) return '登录失效'
-  if (/页面|对话已改变|窗口|域名|前台|控件|草稿|输入框|位置已改变/u.test(text)) return '页面变化'
+  if (/页面|对话已改变|窗口|域名|前台|控件|草稿|输入框|位置已改变|校验失败/u.test(text)) return '页面变化'
   if (/识别|未知或异常发言|未知发言|无法确认/u.test(text)) return '识别不确定'
   if (/超时|网络|连接失败|fetch|ECONN|ENOTFOUND|socket|HTTP\s*\d|请求失败|模型异常.*(?:失败|超时|请求|响应|不可用)/iu.test(text)) return '网络异常'
   return '人工接管'

@@ -20,6 +20,11 @@ import {runWorkflowSession,validateWorkflowRun} from '../src/workflowRun.ts'
 import {createWorkflowStore,defaultWorkflowFile} from '../src/workflowStore.ts'
 
 const smoke=process.argv.includes('--smoke')
+const smokeUserData=join(tmpdir(),'aispider-smoke-userdata')
+if(smoke){
+  rmSync(smokeUserData,{recursive:true,force:true})
+  app.setPath('userData',smokeUserData)
+}
 const apps=smoke?registry([...builtins,{
   id:'sample',label:'样例单据',hint:'选择单据',area:[.1,.2,.9,.8],
   async bind(){throw Error('测试窗口禁止设备操作')},sender:()=> '单据'
@@ -704,13 +709,28 @@ else app.whenReady().then(async()=>{
   if(process.platform==='win32') for(const minimized of [false,true]){
     if(minimized) win.minimize()
     const other=spawn(fileURLToPath(new URL('../.venv/Scripts/python.exe',import.meta.url)),['-u','-c',`
-import tkinter as tk, win32gui as gui
+import tkinter as tk, win32gui as gui, win32api, win32process
 from pywinauto import Desktop
 root=tk.Tk()
 root.title('AIspider focus test')
 root.update()
 h=gui.GetAncestor(root.winfo_id(),2)
-Desktop(backend='win32').window(handle=h).set_focus()
+front=gui.GetForegroundWindow()
+cur=win32api.GetCurrentThreadId()
+active=win32process.GetWindowThreadProcessId(front)[0]
+attached=False
+if active and active!=cur:
+  gui.PeekMessage(0,0,0,0)
+  try:
+    win32process.AttachThreadInput(cur,active,True)
+    attached=True
+  except Exception:
+    pass
+try:
+  Desktop(backend='win32').window(handle=h).set_focus()
+finally:
+  if attached:
+    win32process.AttachThreadInput(cur,active,False)
 root.after(200,lambda:print(int(gui.GetForegroundWindow()==h)))
 root.after(8000,root.destroy)
 root.mainloop()`],{windowsHide:true,stdio:['ignore','pipe','inherit']})
