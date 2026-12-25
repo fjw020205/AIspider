@@ -264,6 +264,64 @@ test('真实客服页：开场前快速回复菜单加载不阻断首次发送',
   assert.equal(result.status,'manual')
   assert.match(result.reason,/非人工服务时间/)
 })
+test('真实客服页：初始业务菜单含热点时页面重置为对话仍完成首次发送与人工闭环',async()=>{
+  const menu=[
+    {role:'Text',x:.3,y:.28,text:'热点'},
+    {role:'Text',x:.3,y:.31,text:'查件'},
+    {role:'Text',x:.3,y:.34,text:'费用'},
+    {role:'Text',x:.3,y:.37,text:'寄件'},
+    {role:'Text',x:.3,y:.4,text:'会员'},
+    {role:'Text',x:.3,y:.43,text:'查询网点电话'},
+    {role:'Text',x:.3,y:.46,text:'1'},
+    {role:'Text',x:.3,y:.49,text:'2'},
+    {role:'Text',x:.3,y:.52,text:'快递发出了想退回怎么办'},
+    {role:'Text',x:.3,y:.55,text:'需要改地址'},
+    {role:'Text',x:.3,y:.58,text:'3'},
+    {role:'Text',x:.3,y:.61,text:'4'},
+    {role:'Text',x:.3,y:.64,text:'快件到哪了'}
+  ]
+  const time={role:'Text',x:.5,y:.67,text:'12月25日12:01'}
+  const sent1={role:'Text',x:.8,y:.7,text:'人工客服'}
+  const bot={role:'Text',x:.3,y:.73,text:'亲亲，请问有什么可以帮您的呢，您可以先输入一下运单号，小通为您查询处理'}
+  const human=[
+    {role:'Text',x:.3,y:.76,text:'会话被客服代表半安接起'},
+    {role:'Text',x:.3,y:.79,text:'我是人工很高兴为您效劳~'}
+  ]
+  const sent2={role:'Text',x:.8,y:.82,text:'你好，我想查询网点的联系电话'}
+  const reply={role:'Text',x:.3,y:.85,text:'您咨询哪个网点'}
+  const frames:any[][]=[
+    menu,
+    menu,
+    menu,
+    [time,sent1,bot],
+    [time,sent1,bot,...human],
+    [time,sent1,bot,...human],
+    [time,sent1,bot,...human],
+    [time,sent1,bot,...human],
+    [time,sent1,bot,...human,sent2,reply],
+    [time,sent1,bot,...human,sent2,reply],
+    [time,sent1,bot,...human,sent2,reply]
+  ]
+  let scans=0,clicks=0
+  const driver={async call(action:string,args?:any){
+    if(action==='bind'||action==='type') return true
+    if(action==='click'){
+      clicks++
+      assert.equal(args.expectedDraft,clicks===1?'人工客服':'你好，我想查询网点的联系电话')
+      return true
+    }
+    if(action==='scan') return frames[Math.min(scans++,frames.length-1)].map(item=>({...item}))
+    throw Error('未预期动作：'+action)
+  }}
+  const result=await runFlowTarget(driver,{goal:'转人工咨询网点电话',method:'uia',timeoutMs:3000,log:()=>{}})
+  assert.equal(clicks,2)
+  assert.equal(result.status,'done')
+  assert.equal(result.reason,'已收到客服回复')
+  assert.equal(result.transferAttempts,1)
+  assert.equal(result.transferConfirmed,true)
+  assert.equal(result.modelCalls,0)
+  assert.deepEqual(result.sent,['人工客服','你好，我想查询网点的联系电话'])
+})
 test('真实客服页：页面级转接提示与坐席接起信号参与人工判定，坐席卡片不误判异常',()=>{
   const self=row('self','人工客服')
   const pending=agentReply([self],[self,row('unknown','正在为您转接人工客服，耐心等待哟')])
