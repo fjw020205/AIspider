@@ -1,3 +1,29 @@
+# AIspider｜T2 + M｜开发第80轮：修复真实终端 --control 被前台守卫抢停与结束后进程不退出（D41-1a/D41-1b）
+
+## 范围
+- 只读 `scan` 允许中通窗口不在前台时读取（保留窗口句柄/进程线程/矩形/标题/域名与登录入口/按键中断检查）；点击、输入、滚动、截图/OCR、绑定等写动作仍强制前台，前台不符立即停止。
+- `control` 增加 `detach()`：移除 stdin `data` 监听、恢复 `setRawMode(false)`、`pause()`；`runBusiness` 在流程结束（成功或异常）的 finally 中解除控制监听，CLI 不再被 stdin 挂住而无法退出。
+- 先红单测 + 变异验证；真实控制台 `--control` 复验（等待「控制已启用」后立即聚焦终端按 `p` 暂停，若历史读取未完成则预期 0 发送，否则至多 1 条正常咨询；按 `s` 后流程以「用户已停止自动发送」结束，进程退出并生成 EXIT 文件）；`.\stop.cmd` 清理。
+
+## 不做
+- 不放宽点击/输入/滚动/截图的前台要求，不放宽标题/矩形/进程/域名检查，不改其他业务动作，不发投诉/隐私/虚构单号，不点外部链接，不做 D33-1 自适应定位与 D46-1 物理断网。
+
+## 验收
+- Python 单测：`guard(foreground=False)` 在前台为其他窗口时通过且标题/矩形/进程变化仍停止；`run({'action':'scan'})` 在前台为其他窗口时返回结果；`click` 在前台不符时仍报「前台窗口改变」。
+- Node 单测：`attach` 后 `detach` 移除 `data` 监听、恢复 raw mode false、pause，重复 detach 安全；移除监听后按键不再改变状态。
+- 变异：去掉 `scan` 的前台放宽 → 对应 Python 用例红；去掉 `detach` 的监听移除 → Node 用例红；恢复后全绿。
+- 回归：`npm.cmd test` 全 pass（预期 Node 168）、Python 全 OK（预期 84）、`npm.cmd run build` 退出 0、`npm.cmd run desktop:smoke` PASS 19 退出 0。
+- 真实复验：日志顺序「控制已启用」→（可选 1 条已发送）→「已暂停…」在流程结束前；按 `s` 后「流程结束：manual · 用户已停止自动发送…」且无后续发送；5 秒内进程退出并写 EXIT 文件；记录发送条数与内容（预期 0 或 1 条正常咨询）；`.\stop.cmd` 清理并复查 0 残留。
+- 文档同步、提交推送、`ops:check` `PASS 7 / SKIP 0`、CI success。
+
+## 欠债
+- 先红：Node `detach` 用例 `TypeError: control.detach is not a function`（0 pass / 1 fail）；Python `test_guard.py` `Ran 7 tests`，C80_1/C80_2/C80_3 因 `guard() got an unexpected keyword argument 'foreground'` 报错 3 条，C80_4 通过。
+- 实现后定向：Node `tests/control.test.ts` 4 pass / 0 fail；Python `test_guard.py` Ran 7 tests OK。
+- 变异：① 去掉 scan 的 `foreground=action != 'scan'` 放宽 → C80_3 失败（1 error）；② 去掉 `detach` 的 `stream.off('data', handler)` → Node `detach` 用例失败（active=true、`# fail 1`）；恢复后均绿。
+- 回归：`npm.cmd test` 168 pass / 0 fail；Python `Ran 85 tests OK`；`npm.cmd run build` 退出 0；`npm.cmd run desktop:smoke` PASS 19 退出 0。
+- 真实复验（13:10，真实控制台 TTY + 专用浏览器客服页，`goal=查询网点电话`）：日志 `控制已启用：p 暂停/继续，s 停止，m 人工接管` → 立即聚焦终端按真实 `p`（无需回车）→ `已暂停，按 p 继续，s 停止，m 人工接管`（出现在流程结束之前）→ 0.4 秒后按真实 `s` → `异常安全暂停（人工接管）：用户已停止自动发送；未自动重试` → `流程结束：manual · 用户已停止自动发送（转人工请求 0 次，未确认接入，模型调用 0 次）` → `人工接管：用户已停止自动发送`；`EXIT=1`，进程 1 秒内退出，`已发送` 0 条（本轮零发送）；`.\stop.cmd` 关闭专用浏览器 8 进程，复查 PIDS []、无 node/cmd 残留。
+- 剩余局限：最大化窗口本人观感仍待复看（客观采样见开发79）；`p` 继续与 `m` 人工接管仅在单测与开发42 独立真实 TTY 验证，未在真实中通流程中单独复核；`scan` 放宽前台后若终端保持前台，写动作仍会在发送前被前台守卫安全停止（不放宽写动作）。
+
 # AIspider｜T2 + M｜开发第79轮：D41-1 真实交互复核（专用浏览器最大化观感 + 真实终端 --control 按键）
 
 ## 范围

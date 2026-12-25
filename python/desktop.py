@@ -128,14 +128,15 @@ class DesktopDriver:
     waiting_host = None
     _state_saver = None
 
-    def check_window(self):
+    def check_window(self, foreground=True):
         h = self.handle
-        check(h and gui.GetForegroundWindow() == h, '前台窗口改变，已停止')
+        if foreground:
+            check(h and gui.GetForegroundWindow() == h, '前台窗口改变，已停止')
         check(win32process.GetWindowThreadProcessId(h) == self.pid, '窗口进程或线程改变，已停止')
         check(gui.GetWindowRect(h) == self.rect, '窗口位置或大小改变，已停止')
 
-    def guard(self):
-        self.check_window()
+    def guard(self, foreground=True):
+        self.check_window(foreground)
         title = gui.GetWindowText(self.handle)
         check(title == self.title or (self.dirty_mark and title == '*' + self.title), '窗口标题改变，已停止')
         check(not any(win32api.GetAsyncKeyState(k) & 0x8000 for k in (16, 17, 18, 27, 91, 92)), '按键中断')
@@ -395,7 +396,7 @@ class DesktopDriver:
             return self.focus(req)
         if action == 'bind':
             return self.bind(req['target'], req.get('waiting', False))
-        self.guard()
+        self.guard(foreground=action != 'scan')
         if (action == 'crop' and self.host == 'kf.zto.com') or (action == 'click' and self.host == 'www.zto.com'):
             self.verify_login()
         area = req.get('area',[0,0,1,1])
@@ -427,7 +428,7 @@ class DesktopDriver:
         if action == 'crop':
             return base64.b64encode(cv2.imencode('.png',self.capture(area))[1]).decode()
         pairs = self.controls(area)
-        self.guard()
+        self.guard(foreground=action != 'scan')
         if action == 'scan':
             if self.host == 'kf.zto.com' and req.get('bubbles'):
                 for item, control in pairs:
@@ -436,7 +437,7 @@ class DesktopDriver:
                 if req.get('dialogueOnly'):
                     pairs = [(i,c) for i,c in pairs if i.get('suggestion') or
                              (i['role'] == 'Text' and message_box(c.parent()))]
-                self.guard()
+                self.guard(foreground=False)
             return [i for i,_ in pairs]
         rule = req['rule']
         matches = [(i,c) for i,c in pairs if all(i.get(k)==v for k,v in rule.items())]

@@ -34,6 +34,36 @@ test('附加真实 TTY 时启用 raw mode 并支持单键暂停继续', () => {
   assert.equal(control.state(), 'run')
 })
 
+test('detach 移除监听、恢复 raw mode 并暂停流', () => {
+  const control = createControl(() => {})
+  const rawModes: boolean[] = []
+  let active = false
+  let listener: ((chunk: string) => void) | undefined
+  let paused = false
+  const stream = {
+    setEncoding() {},
+    resume() {},
+    setRawMode(value: boolean) { rawModes.push(value) },
+    on(event: string, handler: (chunk: string) => void) {
+      if (event !== 'data') return
+      active = true
+      listener = handler
+    },
+    off(event: string, handler: (chunk: string) => void) {
+      if (event === 'data' && handler === listener) active = false
+    },
+    pause() { paused = true }
+  } as unknown as NodeJS.ReadStream
+  control.attach(stream)
+  control.detach()
+  assert.deepEqual(rawModes, [true, false])
+  assert.equal(active, false)
+  assert.equal(paused, true)
+  if (active) listener!('p')
+  assert.equal(control.state(), 'run')
+  control.detach()
+})
+
 test('停止和人工接管都会在检查点终止发送', async () => {
   const stopped = createControl(() => {})
   stopped.stop()

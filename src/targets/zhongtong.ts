@@ -323,9 +323,14 @@ async function runBusiness(driver:Driver,flags:string[],reply:(query:string)=>Pr
   if(flags.includes('--vision')) throw Error('流程模式不接受视觉识别结果，请使用控件识别')
   const order=flagValue(flags,'--order')??''
   const control=createControl(console.log)
-  if(flags.includes('--control') && process.stdin.isTTY) control.attach(process.stdin)
-  const result=await runFlowTarget(driver,{goal,order,reply,control,log:console.log})
-  console.log(`流程结束：${result.status} · ${result.reason}（转人工请求 ${result.transferAttempts} 次${result.transferConfirmed?'，已确认接入':'，未确认接入'}，模型调用 ${result.modelCalls} 次）`)
-  if(result.status==='manual') throw Error(`人工接管：${result.reason}`)
-  return result
+  const interactive=flags.includes('--control') && process.stdin.isTTY
+  if(interactive) control.attach(process.stdin)
+  try {
+    const result=await runFlowTarget(driver,{goal,order,reply,control,log:console.log})
+    console.log(`流程结束：${result.status} · ${result.reason}（转人工请求 ${result.transferAttempts} 次${result.transferConfirmed?'，已确认接入':'，未确认接入'}，模型调用 ${result.modelCalls} 次）`)
+    if(result.status==='manual') throw Error(`人工接管：${result.reason}`)
+    return result
+  } finally {
+    if(interactive) control.detach()
+  }
 }

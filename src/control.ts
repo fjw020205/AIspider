@@ -6,6 +6,8 @@ export function createControl(log: (message: string) => void = console.log) {
   const flush = () => {
     while (waiters.length) waiters.shift()!()
   }
+  let attached: NodeJS.ReadStream | undefined
+  let listener: ((chunk: string) => void) | undefined
   const control = {
     state: () => state,
     pause() {
@@ -35,17 +37,29 @@ export function createControl(log: (message: string) => void = console.log) {
       if (state === 'manual') throw Error('已切换人工接管，停止自动发送')
     },
     attach(stream: NodeJS.ReadStream) {
-      stream.setEncoding('utf8')
-      stream.resume()
-      stream.setRawMode?.(true)
-      stream.on('data', chunk => {
+      attached = stream
+      listener = chunk => {
         for (const key of String(chunk).toLowerCase()) {
           if (key === 'p') state === 'paused' ? control.resume() : control.pause()
           else if (key === 's' || key === '\u0003') control.stop()
           else if (key === 'm') control.takeover()
         }
-      })
+      }
+      stream.setEncoding('utf8')
+      stream.resume()
+      stream.setRawMode?.(true)
+      stream.on('data', listener)
       log('控制已启用：p 暂停/继续，s 停止，m 人工接管')
+    },
+    detach() {
+      const stream = attached
+      const handler = listener
+      attached = undefined
+      listener = undefined
+      if (!stream) return
+      if (handler) stream.off?.('data', handler)
+      stream.setRawMode?.(false)
+      stream.pause?.()
     }
   }
   return control
