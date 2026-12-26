@@ -72,6 +72,7 @@ test('C26-2 生成独立启动包，启动器优先包内运行时，复制运�
     assert.match(note,/2026-12-22/)
     assert.match(note,/回滚/)
     assert.match(note,/未打 tag|不打 tag/)
+    assert.match(note,/GitHub Release 标签 v1\.2\.3/)
     const report=readFileSync(join(light.dir,'test-report.md'),'utf8')
     assert.match(report,/npm\.cmd test/)
     assert.match(report,/看着失败过/)

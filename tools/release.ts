@@ -80,7 +80,7 @@ export function releaseNote(input:{version:string,date:string,summary:string,rol
     `# AIspider 版本 ${input.version}`,
     '',
     `- 日期：${input.date}`,
-    '- 当前项目无版本库，未打 tag。',
+    `- 发布方式：本地生成发布包（未打 tag）或 GitHub Release 标签 v${input.version}。`,
     '',
     '## 变更',
     '',
