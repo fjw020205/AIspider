@@ -73,8 +73,8 @@ python -m venv .venv
 | Python 单测 | `.\.venv\Scripts\python -B -m unittest discover -s tests` | `Ran 104 tests OK` |
 | 构建 | `npm.cmd run build` | 退出 0 |
 | 桌面冒烟 | `npm.cmd run desktop:smoke` | PASS 20（开发96 并行执行步骤新增/分支/删除检查） |
-| 项目巡检 | `npm.cmd run ops:check` | `PASS 7 / SKIP 0`（开发95 提交后实测） |
-| GitHub Actions CI | 推送到 `main` 触发 `.github/workflows/ci.yml` | `test` 任务 PASS（构建 + Node 191 + Python 104；开发95 运行 `51964228622`）；`v*` 标签发布任务已真实触发并 PASS：`v1.0.1` 标签运行 `51918205421` 的 `test`（1m19s）与 `release`（1m12s）均 success，生成 `AIspider-release.zip` 并创建 Release `v1.0.1`；首次标签运行 `51916294056` 因 release 未先构建 `dist` 导致 C26-5 失败，已修复并移动未成功发布的标签后重跑通过 |
+| 项目巡检 | `npm.cmd run ops:check` | `PASS 7 / SKIP 0`（开发96 提交后实测） |
+| GitHub Actions CI | 推送到 `main` 触发 `.github/workflows/ci.yml` | `test` 任务 PASS（构建 + Node 193 + Python 104；开发96 运行 `51966688722`）；`v*` 标签发布任务已真实触发并 PASS：`v1.0.1` 标签运行 `51918205421` 的 `test`（1m19s）与 `release`（1m12s）均 success，生成 `AIspider-release.zip` 并创建 Release `v1.0.1`；首次标签运行 `51916294056` 因 release 未先构建 `dist` 导致 C26-5 失败，已修复并移动未成功发布的标签后重跑通过 |
 | 发布包生成 | `npm.cmd run release` | 退出 0，`--no-runtime` 生成 `release/AIspider-1.0.1/`（构建退出 0 / Node 182 / Python 102 通过，桌面冒烟按 `--skip-smoke` 跳过）并同步 `docs/测试报告.md`；同脚本本地包核对 `AIspider.cmd`、`dist/main.mjs`、`config/release.json` 版本 1.0.1、`RELEASE_NOTE.md`、`test-report.md`；完整复制运行时包隔离启动见开发62 |
 
 `npm.cmd test` 检查通信、目标加载、识别降级、模拟回复及发布/巡检逻辑。`tests/desktop.py` 会打开独立窗口并移动鼠标、输入测试文字，请勿抢占焦点，预期 UIA、mouse + keyboard + readback、MSS + OCR 三项 PASS（该脚本不在上面的自动巡检里）：
