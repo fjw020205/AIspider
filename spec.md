@@ -1,3 +1,22 @@
+# AIspider｜T2 + M｜开发第100轮：D38-1 本地存储写入后即时落盘（flushStorageData）
+
+## 范围
+- 渲染层写入本机存储（运行日志/最近画面/任务配置）后，请求主进程把 DOMStorage 立即写入磁盘：主进程经既有 `desk` IPC 校验来源后调用 `session.flushStorageData()`；写操作合并短延时（300ms），避免日志逐行刷新。
+- `desktop/preload.ts` 暴露 `flushStorage()`；`desktop/main.ts` 的 `desk` 操作新增 `flushStorage` 并计数；`desktop/ui.ts` 的 `writeLocal` 成功写入后调度刷新，`saveTaskConfig` 改走 `writeLocal`。
+- 冒烟新增检查：渲染层写入后主进程收到刷新请求（新增 1 条 PASS，期望 PASS 21）。
+- 现场复验：重启工作台（新构建），真实只读采集中通客服完成后立即（不等待约 30 秒）强制结束进程，核对 LevelDB 已含 `aispider.lastFrame.v1` 与本次采集日志；重启后恢复该日志与实时画面图片。
+
+## 不做
+- 不改变存储键/格式/上限/校验与恢复逻辑；不改任务历史/监控的主进程存储；不处理断电/磁盘错误；不做 D33-1/D36-1/D47-1/D44-1/D30-1/D26-1/D46-1/D50-2/D50-1。
+
+## 验收
+- 先红后绿：先加主进程 `storageFlushes` 计数与冒烟检查（渲染层未请求刷新时冒烟失败「本地存储落盘刷新检查失败」），再实现 preload/ui 后 `npm.cmd run desktop:smoke` PASS 21（新增 `PASS storage flush`）；变异去掉渲染层刷新调用后该检查再次失败。
+- 现场：真实只读采集完成（00:25:47，UIA 0 条、排除 13 条推荐菜单）后约 13 秒内（00:26:00，明显早于开发99 观察到的约 36 秒自然落盘延迟）`taskkill /PID 19332 /T /F`，`000007.log`（mtime 00:25:47，226460 字节）含 `aispider.lastFrame.v1`（count=2）与 00:25:47 采集日志；重启（pid 20324，00:26:11）后界面恢复 00:25:45–00:25:47 采集日志、实时画面图片与标记区、配置与历史监控。
+- 回归：`npm.cmd test`（Node 194 pass）、Python unittest（108 OK）、`npm.cmd run build`（退出 0）、`npm.cmd run desktop:smoke`（PASS 21）、`npm.cmd run ops:check`（PASS 7 / SKIP 0）、GitHub CI success。
+
+## 欠债
+- 合并延时 300ms 内若立即强杀仍可能丢最后一次写入（窗口极小）；断电/磁盘错误不在验证范围；其余剩余：D33-1 余项、D36-1 观察项、D47-1 远程视觉、D44-1 账单对账/导出自动删除、D30-1 profile 未加密、D26-1、D46-1 暂缓、D50-2、D50-1 第二台机器最后。
+
 # AIspider｜T2 + M｜开发第99轮：D38-1 整进程关闭重启真实复验（日志/最近画面/配置/历史恢复与落盘限制）
 
 ## 范围

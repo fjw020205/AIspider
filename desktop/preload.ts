@@ -22,6 +22,7 @@ export type FlowEvent=
   |{kind:'result',status:'done'|'manual',reason:string,phase:string,sent:string[],transferAttempts:number,transferConfirmed:boolean,modelCalls:number,control:string,issue?:string,guide?:string}
   |{kind:'error',message:string,control:string,status?:string,issue?:string,guide?:string}
 const api={
+  flushStorage:():Promise<void>=>ipcRenderer.invoke('desk','flushStorage'),
   businesses:():Promise<ReturnType<typeof apps.list>>=>ipcRenderer.invoke('desk','businesses'),
   simulate:(name:string,scenario:string):Promise<void>=>ipcRenderer.invoke('desk','simulate',name,scenario),
   cancelSimulation:():Promise<void>=>ipcRenderer.invoke('desk','cancelSimulation'),

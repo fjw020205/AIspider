@@ -121,6 +121,7 @@ else app.whenReady().then(async()=>{
       preload:fileURLToPath(new URL('./preload.cjs',import.meta.url))}})
   win.removeMenu()
   const wc=win.webContents
+  let storageFlushes=0
   wc.setWindowOpenHandler(()=>({action:'deny'}))
   wc.on('will-navigate',e=>e.preventDefault())
   wc.on('render-process-gone',stop)
@@ -141,6 +142,7 @@ else app.whenReady().then(async()=>{
   ipcMain.handle('desk',(event,op:string,name:Target,method:any,payload?:any)=>{
     if(event.sender!==wc || event.senderFrame!==wc.mainFrame || !isPage(wc.getURL())) throw Error('来源无效')
     switch(op){
+      case 'flushStorage': storageFlushes++; wc.session.flushStorageData(); return
       case 'businesses': return apps.list()
       case 'simulate': {
         const sim=apps.get(name).simulation
@@ -829,6 +831,9 @@ root.mainloop()`],{windowsHide:true,stdio:['ignore','pipe','inherit']})
     return {ok:true}
   })()`)
   if(!savedView.ok) throw Error('日志与画面保存检查失败 '+JSON.stringify(savedView))
+  await new Promise(r=>setTimeout(r,400))
+  if(storageFlushes<1) throw Error('本地存储落盘刷新检查失败 '+JSON.stringify({storageFlushes}))
+  console.log('PASS storage flush')
   await new Promise<void>((resolve,reject)=>{
     const timer=setTimeout(()=>reject(new Error('页面重启超时')),5000)
     wc.once('did-finish-load',()=>{clearTimeout(timer);resolve()})

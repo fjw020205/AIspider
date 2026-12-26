@@ -149,13 +149,19 @@ function choose(id:string){
   log(`${entry.label} · 采集画面与文字仅留在本机（不上传）`)
 }
 function readLocal(key:string){try{return localStorage.getItem(key)}catch{return null}}
-function writeLocal(key:string,value:string|null){try{ if(value===null) localStorage.removeItem(key); else localStorage.setItem(key,value)}catch{}}
+let flushTimer:ReturnType<typeof setTimeout>|undefined
+function scheduleStorageFlush(){
+  if(flushTimer) return
+  flushTimer=setTimeout(()=>{flushTimer=undefined; void api.flushStorage().catch(()=>{})},300)
+}
+function writeLocal(key:string,value:string|null){
+  try{ if(value===null) localStorage.removeItem(key); else localStorage.setItem(key,value)}catch{return}
+  scheduleStorageFlush()
+}
 function saveTaskConfig(){
-  try{
-    localStorage.setItem(TASK_CONFIG_KEY,JSON.stringify({
-      target:target.value,strategy:strategy.value,goal:flowGoal.value,order:flowOrder.value,turns:flowTurns.value,timeout:flowTimeout.value
-    }))
-  }catch{}
+  writeLocal(TASK_CONFIG_KEY,JSON.stringify({
+    target:target.value,strategy:strategy.value,goal:flowGoal.value,order:flowOrder.value,turns:flowTurns.value,timeout:flowTimeout.value
+  }))
 }
 function restoreTaskConfig(list:Awaited<ReturnType<typeof api.businesses>>){
   let raw:string|null=null
