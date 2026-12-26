@@ -74,7 +74,7 @@ python -m venv .venv
 | 构建 | `npm.cmd run build` | 退出 0 |
 | 桌面冒烟 | `npm.cmd run desktop:smoke` | PASS 19 |
 | 项目巡检 | `npm.cmd run ops:check` | `PASS 7 / SKIP 0`（开发86 提交后实测） |
-| GitHub Actions CI | 推送到 `main` 触发 `.github/workflows/ci.yml` | `test` 任务 PASS（构建 + Node 181 + Python 102；开发86 运行 `51914216259`）；`v*` 标签发布任务未实际触发 |
+| GitHub Actions CI | 推送到 `main` 触发 `.github/workflows/ci.yml` | `test` 任务 PASS（构建 + Node 181 + Python 102；开发87 运行 `51915391733`）；`v*` 标签发布任务未实际触发 |
 | 发布包生成 | `npm.cmd run release` | 退出 0，已复制运行时生成 `release/AIspider-1.0.0/`（5470 文件 / 668.5 MB）并同步 `docs/测试报告.md`；本机隔离目录启动通过 |
 
 `npm.cmd test` 检查通信、目标加载、识别降级、模拟回复及发布/巡检逻辑。`tests/desktop.py` 会打开独立窗口并移动鼠标、输入测试文字，请勿抢占焦点，预期 UIA、mouse + keyboard + readback、MSS + OCR 三项 PASS（该脚本不在上面的自动巡检里）：
