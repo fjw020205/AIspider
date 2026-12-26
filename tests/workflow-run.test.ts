@@ -79,6 +79,22 @@ test('操作参数白名单校验：空目标、未知角色、控制字符、�
   }
 })
 
+test('C94-1 点击/输入动作识别区域运行透传且非法区域拒绝', async()=>{
+  const clickArea={...clickStep,args:{...clickStep.args,area:[.1,.2,.9,.8]}}
+  const inputArea={...inputStep,args:{...inputStep.args,area:[.2,.3,.8,.7]}}
+  const {calls,deps:d}=deps()
+  const result=await runWorkflowSession({steps:[clickArea,inputArea],mode:'operate',confirmed:true},d)
+  assert.equal(result.steps,2)
+  assert.deepEqual(calls.filter(x=>x.startsWith('act:')),[
+    'act:click:{"text":"发送","role":"Button","area":[0.1,0.2,0.9,0.8]}',
+    'act:input:{"text":"你好","field":"消息","area":[0.2,0.3,0.8,0.7]}'
+  ])
+  for(const area of ['0.1,0.2','bad',[-0.1,.2,.9,.8],[.5,.2,.4,.8],[.2,.8,.9,.8],[.1,.2,.9]]){
+    assert.throws(()=>validateWorkflowRun({steps:[{...clickStep,args:{...clickStep.args,area}}],mode:'operate',confirmed:true}),/识别区域需为/)
+    assert.throws(()=>validateWorkflowRun({steps:[{...inputStep,args:{...inputStep.args,area}}],mode:'operate',confirmed:true}),/识别区域需为/)
+  }
+})
+
 test('操作前逐次检查控制状态，停止后不执行动作', async()=>{
   let checks=0
   const {calls,deps:d}=deps({

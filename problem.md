@@ -1,5 +1,9 @@
  # AIspider 问题记录
 
+2026-12-26｜开发94（点击/输入动作识别区域只在界面可填、真实运行被白名单拒绝并丢弃，D49-1）｜开发93 给 click/input 表单加了识别区域且 `actionArea` 支持覆盖，但 `src/workflowRun.ts` 的 `validateActionArgs` 白名单仍是点击 `text/role`、输入 `text/field`，真实运行会报「点击参数包含未支持字段：area」；即使放行，`normalizeActArgs` 也会重建对象时丢掉 area，导致区域覆盖到不了适配器。处理：点击/输入参数白名单加入 `area`，`normalizeActArgs` 保留 area 数组副本；`validateWorkflow` 继续在运行前校验区域并拒绝非法值。验证：C94-1 先红（点击参数包含未支持字段：area）后绿；变异让 normalize 丢弃 area 后 C94-1 报 AssertionError；全量 Node 190 / Python 104 / build 0。预防（规则化去向：测试用例 + 冒烟检查）：`tests/workflow-run.test.ts` C94-1 锁定点击/输入 area 透传与非法区域拒绝；后续新增动作参数必须同时改白名单、规范化与运行测试；`desktop/main.ts` 冒烟覆盖界面表单与运行接线。
+- 编号：D49-1（动作区域运行透传子项）；状态：已完成；剩余：其他动作复杂参数表单、并行执行、真实网页点击/输入
+- 规则化去向：`tests/workflow-run.test.ts` C94-1 + `tests/workflow.test.ts` C93-1
+
 2026-12-26｜开发93（流程编排点击/输入动作无识别区域表单且忽略 `args.area`，D49-1 小项）｜开发92 只为 read 暴露了识别区域，click/input 界面仍无区域输入；即使流程 JSON 手写 `args.area`，真实动作适配器也固定使用 `plugin.actArea ?? plugin.area` 而忽略动作级区域。处理：`src/workflow.ts` 抽取 `validArea` 并导出 `actionArea(args,fallback)`（合法区域覆盖、缺省/非法回退）；`desktop/main.ts` 点击/输入适配器选择区域改走 `actionArea`；`desktop/ui.ts` 抽取 `workflowAreaField` 供读取/点击/输入共用，未完成/非法文本保留并由统一校验拦截。验证：C93-1 先红（缺 actionArea 导出）后绿；变异让 actionArea 始终回退后 C93-1 断开；冒烟覆盖点击步骤空初值、非法 `0.3` 提示与后续原流程通过，PASS 20；全量 Node 189 / Python 104 / build 0。预防（规则化去向：测试用例 + 冒烟检查）：`tests/workflow.test.ts` C93-1 锁定覆盖与回退；`desktop/main.ts` 流程编排冒烟锁定点击识别区域表单与非法拦截；剩余其他动作复杂参数表单与并行执行留债。
 - 编号：D49-1（点击/输入区域子项）；状态：已完成；剩余：其他动作复杂参数表单、并行执行、真实网页点击/输入
 - 规则化去向：`tests/workflow.test.ts` C93-1 + `desktop/main.ts` 流程编排冒烟

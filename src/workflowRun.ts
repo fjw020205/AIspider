@@ -53,7 +53,7 @@ function validateActionArgs(op:WorkflowActionOp,args:Record<string,unknown>){
     return
   }
   if(op==='click'){
-    rejectExtraKeys('点击',args,['text','role'])
+    rejectExtraKeys('点击',args,['text','role','area'])
     const text=args.text
     if(typeof text!=='string'||!text.trim()) throw Error('点击 args.text 不能为空')
     if(CONTROL_CHARS.test(text)) throw Error('点击 args.text 不能包含控制字符')
@@ -63,7 +63,7 @@ function validateActionArgs(op:WorkflowActionOp,args:Record<string,unknown>){
     return
   }
   if(op==='input'){
-    rejectExtraKeys('输入',args,['text','field'])
+    rejectExtraKeys('输入',args,['text','field','area'])
     const text=args.text
     if(typeof text!=='string'||!text.trim()) throw Error('输入 args.text 不能为空')
     if(CONTROL_CHARS.test(text)) throw Error('输入 args.text 不能包含换行或控制字符')
@@ -105,11 +105,12 @@ export function validateWorkflowRun(input:unknown):WorkflowRunConfig{
 }
 
 function normalizeActArgs(op:'click'|'input',args:Record<string,unknown>):Record<string,unknown>{
+  const area=Array.isArray(args.area)?{area:[...(args.area as number[])]}:{}
   if(op==='click'){
     const role=typeof args.role==='string'?args.role:'Text'
-    return {text:(args.text as string).trim(),role}
+    return {text:(args.text as string).trim(),role,...area}
   }
-  return typeof args.field==='string'?{text:args.text as string,field:args.field}:{text:args.text as string}
+  return typeof args.field==='string'?{text:args.text as string,field:args.field,...area}:{text:args.text as string,...area}
 }
 
 export async function runWorkflowSession(input:unknown,deps:WorkflowRunDeps):Promise<WorkflowResult>{
