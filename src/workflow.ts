@@ -48,10 +48,16 @@ function validateCondition(input:unknown){
   if((op==='gt'||op==='lt')&&(typeof input.value!=='number'||!Number.isFinite(input.value))) throw Error('大小比较需填写数字')
 }
 
+function validArea(input:unknown):input is number[]{
+  return Array.isArray(input)&&input.length===4&&input.every(value=>typeof value==='number'&&Number.isFinite(value)&&value>=0&&value<=1)&&input[0]<input[2]&&input[1]<input[3]
+}
+
 function validateArea(input:unknown){
-  if(!Array.isArray(input)||input.length!==4||input.some(value=>typeof value!=='number'||!Number.isFinite(value)||value<0||value>1)||input[0]>=input[2]||input[1]>=input[3]){
-    throw Error('识别区域需为 x1,y1,x2,y2（0–1，x1<x2，y1<y2）')
-  }
+  if(!validArea(input)) throw Error('识别区域需为 x1,y1,x2,y2（0–1，x1<x2，y1<y2）')
+}
+
+export function actionArea(args:Record<string,unknown>,fallback:number[]):number[]{
+  return validArea(args.area)?args.area:fallback
 }
 
 function validateSteps(input:unknown,depth:number,ids:Set<string>){

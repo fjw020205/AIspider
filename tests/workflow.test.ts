@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {demoWorkflow,runWorkflow,validateWorkflow} from '../src/workflow.ts'
+import {actionArea,demoWorkflow,runWorkflow,validateWorkflow} from '../src/workflow.ts'
 
 test('C25-1 顺序执行固定操作与条件判断并按变量单次替换提示词',async()=>{
   const calls:unknown[]=[]
@@ -146,6 +146,16 @@ test('C92-1 固定操作识别区域校验：合法通过、非法文本/越界/
     await assert.rejects(()=>runWorkflow(steps as never,{action:async()=>{calls++;return ''},model:async()=> 'x'}),areaError)
     assert.equal(calls,0)
   }
+})
+
+test('C93-1 点击/输入动作识别区域覆盖与回退',()=>{
+  const fallback=[.2,.74,.98,1]
+  assert.deepEqual(actionArea({area:[.1,.2,.9,.8]},fallback),[.1,.2,.9,.8])
+  assert.equal(actionArea({},fallback),fallback)
+  for(const area of ['0.1,0.2,0.9,0.8',[.1,.2,.9],[-.1,.2,.9,.8],[.5,.2,.4,.8],[.2,.8,.9,.8]]) assert.equal(actionArea({area},fallback),fallback)
+  assert.doesNotThrow(()=>validateWorkflow([{id:'c',type:'action',op:'click',args:{text:'按钮',area:[.1,.2,.9,.8]}}]))
+  assert.doesNotThrow(()=>validateWorkflow([{id:'i',type:'action',op:'input',args:{text:'hi',area:[.1,.2,.9,.8]}}]))
+  assert.throws(()=>validateWorkflow([{id:'c',type:'action',op:'click',args:{text:'按钮',area:'0.1,0.2'}}]),/识别区域需为/)
 })
 
 test('C25-5 适配器失败不重试不继续且控制中断立即生效',async()=>{

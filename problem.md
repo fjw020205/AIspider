@@ -1,5 +1,9 @@
  # AIspider 问题记录
 
+2026-12-26｜开发93（流程编排点击/输入动作无识别区域表单且忽略 `args.area`，D49-1 小项）｜开发92 只为 read 暴露了识别区域，click/input 界面仍无区域输入；即使流程 JSON 手写 `args.area`，真实动作适配器也固定使用 `plugin.actArea ?? plugin.area` 而忽略动作级区域。处理：`src/workflow.ts` 抽取 `validArea` 并导出 `actionArea(args,fallback)`（合法区域覆盖、缺省/非法回退）；`desktop/main.ts` 点击/输入适配器选择区域改走 `actionArea`；`desktop/ui.ts` 抽取 `workflowAreaField` 供读取/点击/输入共用，未完成/非法文本保留并由统一校验拦截。验证：C93-1 先红（缺 actionArea 导出）后绿；变异让 actionArea 始终回退后 C93-1 断开；冒烟覆盖点击步骤空初值、非法 `0.3` 提示与后续原流程通过，PASS 20；全量 Node 189 / Python 104 / build 0。预防（规则化去向：测试用例 + 冒烟检查）：`tests/workflow.test.ts` C93-1 锁定覆盖与回退；`desktop/main.ts` 流程编排冒烟锁定点击识别区域表单与非法拦截；剩余其他动作复杂参数表单与并行执行留债。
+- 编号：D49-1（点击/输入区域子项）；状态：已完成；剩余：其他动作复杂参数表单、并行执行、真实网页点击/输入
+- 规则化去向：`tests/workflow.test.ts` C93-1 + `desktop/main.ts` 流程编排冒烟
+
 2026-12-26｜开发92（流程编排读取步骤无识别区域表单，D49-1 小项）｜示例流程的 read 步骤带 `args.area=[0.2,0.22,0.97,0.74]`，但界面只显示操作与保存变量，无法查看或编辑区域；手工改动区域文本也缺少校验，非法值会被静默忽略并按默认区域读取。处理：`desktop/ui.ts` 为 read 动作增加「识别区域（x1,y1,x2,y2，可选，留空用默认）」输入框，合法 4 个 0–1 数字且 x1<x2、y1<y2 写入数组，留空删除 area，未完成/非法文本保留输入；`src/workflow.ts` 新增 `validateArea`，保存/运行时校验 `args.area` 并统一提示「识别区域需为 x1,y1,x2,y2（0–1，x1<x2，y1<y2）」；冒烟覆盖初始值、非法拦截与修正后离线试运行。验证：C92-1 先红（Missing expected exception）后绿；变异禁用校验后 C92-1 变红；冒烟 PASS 20；全量 Node 188 / Python 104 / build 0。预防（规则化去向：测试用例 + 冒烟检查）：`tests/workflow.test.ts` C92-1 锁定合法/非法区域；`desktop/main.ts` 冒烟锁定界面初始值、非法提示与修正通过；其余动作复杂参数表单与并行执行仍留债。
 - 编号：D49-1（read 区域子项）；状态：已完成；剩余：其他动作复杂参数表单、并行执行
 - 规则化去向：`tests/workflow.test.ts` C92-1 + `desktop/main.ts` 流程编排冒烟

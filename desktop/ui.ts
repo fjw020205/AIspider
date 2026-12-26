@@ -409,6 +409,17 @@ async function stopWorkflow(){
 function workflowField(label:string,value:string,update:(value:string)=>void,type='text',disabled=workflowRunning.value){
   return h('label',{class:'wf-field'},[label,h('input',{type,value,disabled,onInput:(e:Event)=>update((e.target as HTMLInputElement).value)})])
 }
+function workflowAreaField(args:Record<string,unknown>,setArg:(key:string,value:unknown)=>void){
+  const area=args.area
+  const areaText=Array.isArray(area)&&area.length===4?area.join(','):typeof area==='string'?area:''
+  return workflowField('识别区域（x1,y1,x2,y2，可选，留空用默认）',areaText,value=>{
+    const trimmed=value.trim()
+    if(!trimmed){setArg('area',undefined);return}
+    const parts=trimmed.split(/[,，\s]+/).filter(Boolean).map(Number)
+    if(parts.length===4&&parts.every(n=>Number.isFinite(n)&&n>=0&&n<=1)&&parts[0]<parts[2]&&parts[1]<parts[3]) setArg('area',parts)
+    else setArg('area',value)
+  })
+}
 function renderWorkflowStep(step:WorkflowStep):any{
   const controls=h('div',{class:'wf-actions'},[
     button('上移',()=>editWorkflow(steps=>{moveWorkflowStep(steps,step.id,-1)}),false),
@@ -432,27 +443,19 @@ function renderWorkflowStep(step:WorkflowStep):any{
       item.args=structuredClone(defaults[item.op])
     }),workflowRunning.value))
     children.push(workflowField('保存变量',step.saveAs??'',value=>patchWorkflowStep(step.id,item=>{if(item.type==='action') item.saveAs=value.trim()||undefined})))
-    if(step.op==='read'){
-      const area=args.area
-      const areaText=Array.isArray(area)&&area.length===4?area.join(','):typeof area==='string'?area:''
-      children.push(workflowField('识别区域（x1,y1,x2,y2，可选，留空用默认）',areaText,value=>{
-        const trimmed=value.trim()
-        if(!trimmed){setArg('area',undefined);return}
-        const parts=trimmed.split(/[,，\s]+/).filter(Boolean).map(Number)
-        if(parts.length===4&&parts.every(n=>Number.isFinite(n)&&n>=0&&n<=1)&&parts[0]<parts[2]&&parts[1]<parts[3]) setArg('area',parts)
-        else setArg('area',value)
-      }))
-    }
+    if(step.op==='read') children.push(workflowAreaField(args,setArg))
     if(step.op==='click'){
       children.push(h('div',{class:'wf-row'},[
         workflowField('目标文字',typeof args.text==='string'?args.text:'',value=>setArg('text',value)),
         select('控件角色',typeof args.role==='string'?args.role:'Text',{Text:'文本',Button:'按钮',Edit:'输入框',Hyperlink:'链接',ListItem:'列表项',MenuItem:'菜单项',TabItem:'标签页'},value=>setArg('role',value),workflowRunning.value)
       ]))
+      children.push(workflowAreaField(args,setArg))
     }else if(step.op==='input'){
       children.push(h('div',{class:'wf-row'},[
         workflowField('输入内容',typeof args.text==='string'?args.text:'',value=>setArg('text',value)),
         workflowField('输入框标识文字（可选）',typeof args.field==='string'?args.field:'',value=>setArg('field',value.trim()?value:undefined))
       ]))
+      children.push(workflowAreaField(args,setArg))
     }else if(step.op==='wait'){
       children.push(workflowField('等待毫秒（0–60000）',String(typeof args.timeoutMs==='number'?args.timeoutMs:1000),value=>{
         const number=Number(value)

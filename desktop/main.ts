@@ -17,6 +17,7 @@ import {createControl} from '../src/control.ts'
 import {classifyIssue,issueGuide} from '../src/safety.ts'
 import {reader,type Target,type Method} from './capture.ts'
 import {runWorkflowSession,validateWorkflowRun} from '../src/workflowRun.ts'
+import {actionArea} from '../src/workflow.ts'
 import {createWorkflowStore,defaultWorkflowFile} from '../src/workflowStore.ts'
 import {LAST_FRAME_KEY,RUN_LOGS_KEY} from '../src/viewSnapshot.ts'
 
@@ -333,7 +334,7 @@ else app.whenReady().then(async()=>{
               return await workflowModel(prompt,service,keys?.key(service))
             }
             const act=async(op:'click'|'input',args:Record<string,unknown>)=>{
-              const area=plugin.actArea??plugin.area
+              const area=actionArea(args,plugin.actArea??plugin.area)
               await control.checkpoint()
               if(op==='click'){
                 const rule={role:String(args.role??'Text'),text:String(args.text)}
@@ -655,6 +656,17 @@ else app.whenReady().then(async()=>{
     typeSel.value='action'; typeSel.dispatchEvent(new Event('change')); await wait(40)
     ;[...document.querySelectorAll('button')].find(b=>b.textContent==='+ 添加到根').click(); await wait(60)
     if(document.querySelectorAll('.wf-step').length!==before+1) return {ok:false,step:'add',count:document.querySelectorAll('.wf-step').length}
+    const added=[...document.querySelectorAll('.wf-step')].at(-1)
+    const opField=[...added.querySelectorAll('label')].find(l=>l.textContent.startsWith('操作'))?.querySelector('select')
+    if(!opField) return {ok:false,step:'opsel'}
+    opField.value='click'; opField.dispatchEvent(new Event('change')); await wait(60)
+    const clickStep=[...document.querySelectorAll('.wf-step')].at(-1)
+    const clickArea=[...clickStep.querySelectorAll('.wf-field')].find(l=>l.textContent.includes('识别区域'))?.querySelector('input')
+    if(!clickArea||clickArea.value!=='') return {ok:false,step:'click-area-init',value:clickArea?.value}
+    clickArea.value='0.3'; clickArea.dispatchEvent(new Event('input')); await wait(60)
+    ;[...document.querySelectorAll('button')].find(b=>b.textContent==='离线试运行').click()
+    for(let i=0;i<40&&!text().includes('识别区域需为');i++) await wait(30)
+    if(!text().includes('识别区域需为 x1,y1,x2,y2')) return {ok:false,step:'click-area-invalid',result:text().slice(-240)}
     ;[...document.querySelectorAll('.wf-head button')].filter(b=>b.textContent==='删除').at(-1).click(); await wait(60)
     if(document.querySelectorAll('.wf-step').length!==before) return {ok:false,step:'remove',count:document.querySelectorAll('.wf-step').length}
     ;[...document.querySelectorAll('button')].find(b=>b.textContent==='离线试运行').click()
