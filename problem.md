@@ -1,5 +1,8 @@
  # AIspider 问题记录
 
+2026-12-27｜开发102（D26-1 长期以“早期历史欠债”笼统挂账，与已收口事实及测试报告口径不一致）｜D26-1 把真实发送校准、Dify 输出异常兜底、多缩放/多显示器打包为“历史归档”，实际前两项与多缩放已有现场/单测证据（开发75/85/92–94/98、`tests/models.test.ts`/`workflow-model.test.ts`/`target.test.ts`、开发82/83/97），仅多显示器无环境验证；`docs/测试报告.md` 未验证段仍把已完成的流程编排并行执行（开发96）列为未验证。处理：逐项核对后拆分收口——三项有证据的关闭，多显示器拆出列为已知边界；同步 README 欠债表/已知边界/未验证项汇总、`docs/测试报告.md`、WORK.md 顶部与交付约定；纯文档无代码/测试改动。验证：`npm.cmd test` 195 pass、`npm.cmd run ops:check` PASS 7 / SKIP 0、CI success。预防（规则化去向：写进规则）：WORK.md 交付约定新增「欠债口径同步：每轮收尾同时核对 README 欠债表/已知边界、`docs/测试报告.md` 未验证段、WORK.md 顶部剩余欠债三处口径一致」。
+- 编号：D26-1；状态：已拆分收口（开发102）；剩余：多显示器为已知边界（自用单屏不做）、非最大化窗口归 D33-1
+
 2026-12-27｜开发101（D44-1 导出 CSV 长期堆积不清理，且自用不做的欠债项与真正待办混在一起）｜导出模型调用记录每次在 `exports` 目录新建 `model-calls-YYYYMMDD-HHMMSS.csv`，旧文件长期留存占用磁盘并保留脱敏明文；README/WORK 里 D47-1、D50-2、D30-1、D38-1 局限与待办欠债混排，易误判完成度。处理：`src/modelLog.ts` 的 `exportModelCalls` 新增 `pruneExports`，默认导出后仅保留 `exports` 目录最近 10 个匹配 `model-calls-YYYYMMDD-HHMMSS.csv` 的普通文件并删除更早文件（其他文件/目录与显式指定目标路径不动，单个删除失败不影响导出），返回 `removed`；README 欠债表新增「已知边界（自用场景不计划实现）」，把 D47-1 远程视觉、D44-1 费用不对账、D50-2 安装包/签名/自动更新、D30-1 跨用户/机器、D38-1 300ms 窗口/进行中流程不恢复/缓存不加密标为已知边界。验证：先红 `C101-1` `expected: 3, actual: undefined`（exit 1）；实现后 `node --test tests/model-maintenance.test.ts` 5 pass；变异 `removed=0` 报 `0 !== 3` 失败，恢复后 5 pass；回归 Node 195 pass、Python 108 OK、build 退出 0、smoke PASS 21。预防（规则化去向：加进测试用例 + 写进规则）：`tests/model-maintenance.test.ts` 的 `C101-1` 锁定默认导出保留 10 个并保护其他文件/显式路径；新增导出相关改动必须复跑该用例；README「已知边界」章节作为自用范围口径。
 - 编号：D44-1（导出自动清理子项）；状态：已完成；剩余：费用不对账（已知边界，估算非账单）
 
