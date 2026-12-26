@@ -68,14 +68,14 @@ python -m venv .venv
 
 | 检查项 | 命令 | 最近实际结果 |
 | --- | --- | --- |
-| Node 全量单测 | `npm.cmd test` | 181 pass / 0 fail |
-| 发布与巡检定向单测 | `node --test tests/release.test.ts` | 5 pass / 0 fail |
+| Node 全量单测 | `npm.cmd test` | 182 pass / 0 fail |
+| 发布与巡检定向单测 | `node --test tests/release.test.ts` | 6 pass / 0 fail |
 | Python 单测 | `.\.venv\Scripts\python -B -m unittest discover -s tests` | `Ran 102 tests OK` |
 | 构建 | `npm.cmd run build` | 退出 0 |
 | 桌面冒烟 | `npm.cmd run desktop:smoke` | PASS 19 |
 | 项目巡检 | `npm.cmd run ops:check` | `PASS 7 / SKIP 0`（开发86 提交后实测） |
-| GitHub Actions CI | 推送到 `main` 触发 `.github/workflows/ci.yml` | `test` 任务 PASS（构建 + Node 181 + Python 102；开发87 运行 `51915391733`）；`v*` 标签发布任务未实际触发 |
-| 发布包生成 | `npm.cmd run release` | 退出 0，已复制运行时生成 `release/AIspider-1.0.0/`（5470 文件 / 668.5 MB）并同步 `docs/测试报告.md`；本机隔离目录启动通过 |
+| GitHub Actions CI | 推送到 `main` 触发 `.github/workflows/ci.yml` | `test` 任务 PASS（构建 + Node 182 + Python 102；开发88 运行 `51918205421`）；`v*` 标签发布任务已真实触发并 PASS：`v1.0.1` 标签运行 `51918205421` 的 `test`（1m19s）与 `release`（1m12s）均 success，生成 `AIspider-release.zip` 并创建 Release `v1.0.1`；首次标签运行 `51916294056` 因 release 未先构建 `dist` 导致 C26-5 失败，已修复并移动未成功发布的标签后重跑通过 |
+| 发布包生成 | `npm.cmd run release` | 退出 0，`--no-runtime` 生成 `release/AIspider-1.0.1/`（构建退出 0 / Node 182 / Python 102 通过，桌面冒烟按 `--skip-smoke` 跳过）并同步 `docs/测试报告.md`；同脚本本地包核对 `AIspider.cmd`、`dist/main.mjs`、`config/release.json` 版本 1.0.1、`RELEASE_NOTE.md`、`test-report.md`；完整复制运行时包隔离启动见开发62 |
 
 `npm.cmd test` 检查通信、目标加载、识别降级、模拟回复及发布/巡检逻辑。`tests/desktop.py` 会打开独立窗口并移动鼠标、输入测试文字，请勿抢占焦点，预期 UIA、mouse + keyboard + readback、MSS + OCR 三项 PASS（该脚本不在上面的自动巡检里）：
 
@@ -129,7 +129,7 @@ python -m venv .venv
 | P2 | D44-1 | 开发69 已完成：服务返回时记录输入/输出 Token 并拆分计价；工作台新增「导出 CSV」「脱敏历史」（历史文件重写脱敏、丢弃坏行）「清空记录」（二次确认）；剩余：费用仍为估算不对账、无缓存/推理分项，Dify 工作流只返回总量时仍按总量估算，导出文件不自动删除 | 监控可导出与清理，费用仍不代表账单 | 已完成主体；剩余计费对账为已知局限 |
 | P2 | D38-1 | 任务配置（业务/策略/目标/单号/轮次/超时）已保存到本机 localStorage 并在重启后恢复（开发67）；开发72 已完成重启恢复：从本机历史取当前业务最新一条带监控/结果的记录，恢复实时监控阶段、步骤、对话、结果与界面状态并写日志，清空历史后清空恢复内容并回到待命；运行日志全文与实时画面仍不跨重启保存，不恢复进行中的流程；配置不跨机器、不加密 | 配置、监控/对话/结果均可重启恢复；运行日志与画面仍为瞬态 | 主体完成，剩余为已知局限 |
 | P2 | D30-1 | 开发73 已完成：Windows 下登录态快照用当前用户 DPAPI 加密为 `{"version":2,"encrypted":"dpapi","data":"<base64>"}` 信封（原子写、收紧权限），读取自动解密，旧明文快照读取后原地加密迁移，篡改/损坏密文按读取失败处理不回落明文，日志不输出值；剩余：仅当前 Windows 用户可解密，复制到其他用户/机器无效，浏览器 profile 目录本身未加密；官网 cookie/安全策略变化仍可能失效 | 快照文件不再含明文 cookie/存储值；跨用户或过期需重新登录 | 已完成主体；网站变化时复验 |
-| P2 | D50-2 | 开发74 已完成 CI：`.github/workflows/ci.yml` 在 `main` push/PR 上跑构建 + Node/Python 全量测试（远端运行 `51628220472` 通过），`v*` 标签通过后生成无运行时发布 zip 并 `gh release create --generate-notes`；剩余：安装包（exe/msi）、代码签名、自动更新未实现；标签发布任务未实际触发验证；CI 不跑 Electron 桌面冒烟与真实中通验证 | 日常 CI 已可用；发版标签需真实打 tag 验证一次；安装包/签名/自动更新仍缺 | 主体完成；剩余需发版时验证或证书条件 |
+| P2 | D50-2 | 开发74 已完成 CI：`.github/workflows/ci.yml` 在 `main` push/PR 上跑构建 + Node/Python 全量测试，`v*` 标签通过后生成无运行时发布 zip 并 `gh release create --generate-notes`；开发88 完成真实标签发布验证：版本升至 `1.0.1`，首次标签运行 `51916294056` 的 `release` 任务因干净检出未先构建 `dist` 导致 C26-5 失败（Node 180/181），按 C26-6 先红测试把发布检查顺序改为「构建 → Node 单测 → Python 单测 → 桌面冒烟」，并修正 `RELEASE_NOTE` 的「未打 tag」文案为「本地生成发布包（未打 tag）或 GitHub Release 标签 v1.0.1」；最终 annotated tag `v1.0.1` 指向 `4bcd0f5`，标签运行 `51918205421` 的 `test`（1m19s，Node 182 + Python 102）与 `release`（1m12s，版本 1.0.1、Node 182、Python 102、桌面冒烟跳过）均 success，GitHub Release `v1.0.1` 已创建，资产 `AIspider-release.zip`（163680 字节，`state=uploaded`）；本机 DNS 将 `release-assets.githubusercontent.com` 解析为 `127.0.0.1`，`gh release download` 失败，未实际下载解压远端资产，改为核对 CI 日志/资产元数据与本地同脚本生成包（`AIspider.cmd`、`dist/main.mjs`、`config/release.json` 版本 1.0.1、`RELEASE_NOTE.md`、`test-report.md`）；剩余：安装包（exe/msi）、代码签名、自动更新未实现；CI 不跑 Electron 桌面冒烟与真实中通验证 | 日常 CI 与标签发布链路已真实验证；远端资产下载解压受本机 DNS 限制未做；安装包/签名/自动更新仍缺 | 标签发布完成（开发88）；安装包/签名/自动更新留债 |
 | P2 | D26-1 | 早期轮次历史欠债：真实发送依赖现场校准区域/方向/控件唯一性；多缩放/多显示器、真实 Dify 输出异常兜底等部分未全量复验 | 影响早期真实链路，详见 [spec.md](spec.md) 各轮欠债 | 历史归档；保留记录，不据此自动发送 |
 | P2 | D25 | 第三阶段第25轮第二个真实业务接入按用户要求跳过 | 第二真实业务通用性未验证 | 已跳过；需要时另立轮次或确认不做 |
 
@@ -144,7 +144,7 @@ python -m venv .venv
 | P1 | 真实容错 | 真实键盘/鼠标守卫已复验（开发81：`Ctrl` 按住只读 `scan` 报「按键中断」、光标被移动报「鼠标已被接管或移动受限，停止操作」、移动中按 `Esc` 报「按键中断，停止移动」，无输入无发送）；窗口尺寸/缩放自适应定位已真实只读复验（开发82：1938×1048 与放大后均读取到欢迎气泡、`find` 唯一找到输入框与发送按钮）；OCR/视觉自适应几何已真实只读复验（开发83：`layout` 列/历史/操作区域、旧 OCR 10 条无 `col`、自适应 OCR 11 条含欢迎气泡 `col=0.2124`、`dialogueOnly` 仅 1 条欢迎气泡）；OCR 流程过滤已真实只读复验（开发84：带 `excludeSuggestions:true,dialogueOnly:true` 自适应 OCR 仅 1 条欢迎气泡，无「设置及其他」与菜单项）；真实转接过渡二次复验通过（开发85：单进程从零转人工 3 次请求→人工「浩宇」接入→咨询确认发送→人工回复→`done`，无重复发送）；真实崩溃续跑通过（开发87：发送 1 条「人工客服」后强制结束 Electron 进程树→重启显示异常退出·待核对→勾选继续不重复开场、不补发→停止，页面仍仅 1 条「人工客服」）；真实物理断网/代理端到端、生产 60 秒等待、真实客服侧页面变化 | 键鼠守卫、自适应定位、OCR 自适应几何与过滤、真实转接过渡验证完成；其余未验证，已授权可多次真实测试 |
 | P1 | 流程编排 | 真实 click/input 已单次授权中通验证；记事本操作模式 7 步与两条拒绝（开发61）、异常与守卫路径（开发63）、MenuItem 菜单/Button 最大化点击与 UIA 正文读取（开发64）、真实 DeepSeek 调用（开发65，返回 `OK` 921 ms）均已验证；仅 UIA 读记事本正文为 0 条，正文需 OCR 或 auto 兜底；无复杂参数表单/并行执行 | 验证完成，限制已记录 |
 | P1 | 早期边界 | 任意窗口尺寸/缩放定位、多显示器、视觉模型识别；通用窗口聚焦等待/重试已真实验证（开发66），中通专用浏览器 focus 分支已只读真实验证（开发76） | 部分未验证，详见各轮规格 |
-| P2 | 运维成本 | 安装包/签名/自动更新未实现；CI 与标签发布工作流已完成（开发74，标签发布待发版验证）；登录态快照 DPAPI 加密已完成（开发73），模型监控费用拆分/导出/历史脱敏清理已完成（开发69），任务配置与监控/对话/结果恢复已完成（开发67/72） | 已知局限/未实现 |
+| P2 | 运维成本 | 安装包/签名/自动更新未实现；CI 与标签发布工作流已完成并真实验证（开发74/88：`v1.0.1` 标签运行 `51918205421` test + release 均 success，Release 与 `AIspider-release.zip` 已创建，远端资产下载受本机 DNS 限制未解压）；登录态快照 DPAPI 加密已完成（开发73），模型监控费用拆分/导出/历史脱敏清理已完成（开发69），任务配置与监控/对话/结果恢复已完成（开发67/72） | 标签发布完成；安装包/签名/自动更新未实现 |
 | P2 | 真实业务 | 第二个真实业务接入（第25轮） | 按用户要求跳过 |
 | P2 | 历史归档 | 早期真实发送校准、多缩放/多显示器、真实 Dify 输出异常兜底 | 保留记录，详见各轮规格 |
 
@@ -160,7 +160,7 @@ python -m venv .venv
 | [docs/规格索引.md](docs/规格索引.md) | 轮次索引（按轮次倒序） |
 | [docs/业务全景图.md](docs/业务全景图.md) | 业务入口、分层、数据落点与终止状态全景图 |
 | [docs/测试报告.md](docs/测试报告.md) | 最近一次 `npm.cmd run release` 生成的实际检查报告 |
-| `release/AIspider-1.0.0/RELEASE_NOTE.md` | 当前发布包版本说明、回滚方式与未打 tag 说明 |
+| `release/AIspider-1.0.1/RELEASE_NOTE.md` | 当前发布包版本说明、回滚方式与 GitHub Release 标签说明 |
 
 ## 6. 运行行为与设计补充
 

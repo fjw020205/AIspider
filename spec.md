@@ -16,8 +16,13 @@
 - 文档同步后 `npm.cmd run ops:check` 输出 `PASS 7 / SKIP 0`。
 
 ## 欠债
-- 首次标签运行 `51916294056`：`test` 任务 PASS（构建 + Node 181 + Python 102），`release` 任务在「Build release directory」失败：`Node 单测: 失败 · pass 180 / fail 1`。根因：release 任务只安装依赖未先构建 `dist`，而 `tools/release.ts` 先跑 `npm.cmd test` 再跑 `npm.cmd run build`，`C26-5` 校验 `config/release.json` 登记的 `dist/main.mjs` 等文件不存在。修复中（先红 C26-6 → 调整顺序 → 变异/回归 → 移动未发布标签重跑）。
-- 仍未做：安装包（exe/msi）、代码签名、自动更新、第二台机器验证（D50-1 留最后）。
+- 执行记录（2026-12-26）：
+  - 首次标签运行 `51916294056`：`test` 任务 PASS（构建 + Node 181 + Python 102），`release` 任务在「Build release directory」失败：`Node 单测: 失败 · pass 180 / fail 1`。根因：release 任务只安装依赖未先构建 `dist`，而 `tools/release.ts` 先跑 `npm.cmd test` 再跑 `npm.cmd run build`，`C26-5` 校验 `config/release.json` 登记的 `dist/main.mjs` 等文件不存在；本地把 `dist` 临时改名后复现同一失败（`not ok 73 - C26-5`，180/181）。
+  - 先红/绿：新增 `C26-6`（`releaseSteps` 顺序）先红 `node --test tests/release.test.ts` 退出 1（`# pass 0 # fail 1`，导入缺少 `releaseSteps`）；实现 `releaseSteps` 并把 `main()` 改为按「构建 → Node 单测 → Python 单测 → 桌面冒烟」执行后 `6 pass / 0 fail`；变异把 Node 单测调到构建前 → `C26-6` 变红（`# pass 0 # fail 1`），恢复后通过；无 `dist` 下真实执行 `npm.cmd run release -- --no-runtime --skip-smoke` 退出 0（构建通过、Node 182、Python 102、桌面冒烟按跳过）。
+  - 发布说明修正：本地包 `RELEASE_NOTE.md` 仍写「当前项目无版本库，未打 tag」；`C26-2` 新增断言先红，改文案为「本地生成发布包（未打 tag）或 GitHub Release 标签 v1.0.1」后通过；重新生成本地 `release/AIspider-1.0.1/`，核对 `AIspider.cmd`（启动 `dist\main.mjs`）、`dist/main.mjs`/`preload.cjs`/`ui.js`、`config/release.json` 版本 `1.0.1`、`RELEASE_NOTE.md`、`test-report.md`（构建/Node 182/Python 102 通过、桌面冒烟跳过）；`npm.cmd run desktop:smoke` PASS 19。
+  - 标签移动与最终验证：未成功发布的 `v1.0.1` 先指向修复提交 `d018dc8`（运行 `51917620590` test + release 均 success），随后因发布说明修正再移至 `4bcd0f5`；最终标签运行 `51918205421` 的 `test`（1m19s）与 `release`（1m12s）均 success，日志确认「版本：1.0.1 / 发布包：release\AIspider-1.0.1 / 运行时：未复制（--no-runtime）/ Node 单测: 通过 · pass 182 / fail 0 / Python 单测: 通过 · Ran 102 tests OK / 桌面冒烟: 通过 · 按 --skip-smoke 跳过」，`gh release view v1.0.1` 资产 `AIspider-release.zip` 163680 字节 `state=uploaded`，Release 创建于 `2026-12-26T07:53:40Z`。
+  - 远端资产下载限制：本机 DNS 把 `release-assets.githubusercontent.com` 解析为 `127.0.0.1`，`gh release download v1.0.1` 报 `connectex: No connection could be made because the target machine actively refused it`；未实际下载解压 GitHub 资产，以 CI release 任务日志、资产元数据与同脚本本地生成包核对内容。实际解压远端 zip 仍欠。
+- 仍未做：安装包（exe/msi）、代码签名、自动更新、第二台机器验证（D50-1 留最后）；CI 不跑 Electron 桌面冒烟与真实中通验证。
 
 # AIspider｜T2 + M｜开发第87轮：真实工作台崩溃→重启→核对→继续复验（D43-1，无代码改动）
 
