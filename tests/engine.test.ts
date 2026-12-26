@@ -120,6 +120,28 @@ test('C23-3 通用引擎：adaptive 标记透传给点击与输入',async()=>{
   assert.equal(calls[1][1].adaptive,true)
 })
 
+test('C23-3 通用引擎：自适应 OCR 先取布局并按历史区域识别',async()=>{
+  for(const method of ['ocr','auto'] as const){
+    const actions:any[]=[]
+    const engine=createEngine({async call(action:string,args?:any){
+      actions.push([action,args])
+      if(action==='layout') return {column:[.3,.93],history:[.3,.1,.93,.75],actions:[.28,.73,.95,.96]}
+      if(action==='scan') return []
+      if(action==='ocr') return [{role:'OCR',text:'文字',x:.4,y:.3,col:.15}]
+      throw Error('未预期动作：'+action)
+    }})
+    const rows=await engine.recognize({area:[.2,.22,.97,.74],method,extra:{adaptive:true}})
+    assert.deepEqual(rows,[{role:'OCR',text:'文字',x:.4,y:.3,col:.15}])
+    assert.deepEqual(actions.map(call=>call[0]),method==='ocr'?['layout','ocr']:['scan','layout','ocr'])
+    const ocrCall=actions.find(call=>call[0]==='ocr')
+    assert.deepEqual(ocrCall[1],{area:[.3,.1,.93,.75],adaptive:true})
+  }
+  const invalid=createEngine({async call(action:string){
+    if(action==='layout') return {history:[.3,.1]}
+    throw Error('未预期动作：'+action)
+  }})
+  await assert.rejects(()=>invalid.recognize({area:[.2,.22,.97,.74],method:'ocr',extra:{adaptive:true}}),/页面布局或缩放不一致/)
+})
 test('C23-3 通用引擎：输入拒绝空文本，缺校验不执行，校验失败只执行一次',async()=>{
   let calls=0
   const engine=createEngine({async call(action,args){

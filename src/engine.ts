@@ -108,16 +108,26 @@ export function createEngine(driver:EngineDriver,options:EngineOptions={}){
       if(!Array.isArray(value)) throw Error('识别结果格式无效')
       return value.filter(item=>isItem(item)&&accept(item as T)) as T[]
     }
+    const ocrArgs=async()=>{
+      const args:Record<string,unknown>={area}
+      if(opts.extra?.adaptive){
+        const layout=await driver.call('layout')
+        if(!Array.isArray(layout?.history)||layout.history.length!==4) throw Error('页面布局或缩放不一致，已停止（自适应区域无效）')
+        args.area=[...layout.history]
+        args.adaptive=true
+      }
+      return args
+    }
     if(method==='ocr'){
       await checkpoint()
-      return rowsOf(await driver.call('ocr',{area}))
+      return rowsOf(await driver.call('ocr',await ocrArgs()))
     }
     await checkpoint()
     const scanArgs:Record<string,unknown>={...(opts.extra??{}),area}
     const controls=rowsOf(await driver.call('scan',scanArgs))
     if(method==='uia'||controls.length) return controls
     await checkpoint()
-    return rowsOf(await driver.call('ocr',{area}))
+    return rowsOf(await driver.call('ocr',await ocrArgs()))
   }
 
   async function click(opts:ClickOptions){

@@ -450,35 +450,51 @@ class DesktopDriver:
             return self.focus(req)
         if action == 'bind':
             return self.bind(req['target'], req.get('waiting', False))
+        if action == 'layout':
+            self.guard(foreground=False)
+            check(self.host == 'kf.zto.com', LAYOUT_ERROR)
+            self.controls([0, 0, 1, 1])
+            return self.adaptive_layout()
         self.guard(foreground=action != 'scan')
         if (action == 'crop' and self.host == 'kf.zto.com') or (action == 'click' and self.host == 'www.zto.com'):
             self.verify_login()
         area = req.get('area',[0,0,1,1])
         if action == 'ocr':
+            layout = None
+            if req.get('adaptive') and self.host == 'kf.zto.com':
+                self.controls([0, 0, 1, 1])
+                layout = self.adaptive_layout()
+                area = layout['history']
             if self.host != 'kf.zto.com' or not req.get('excludeSuggestions'):
-                return self.vision(area)
-            l,t,r,b = self.rect
-            menus, messages = set(), set()
-            dialogue = req.get('dialogueOnly')
-            for item, control in self.controls(area):
-                if not item.get('suggestion') and item.get('role') != 'Text':
-                    continue
-                parent = control.parent()
-                if item.get('suggestion') or shortcut(parent):
-                    regions = menus
-                elif dialogue and message_box(parent):
-                    regions = messages
+                rows = self.vision(area)
+            else:
+                l,t,r,b = self.rect
+                menus, messages = set(), set()
+                dialogue = req.get('dialogueOnly')
+                for item, control in self.controls(area):
+                    if not item.get('suggestion') and item.get('role') != 'Text':
+                        continue
+                    parent = control.parent()
+                    if item.get('suggestion') or shortcut(parent):
+                        regions = menus
+                    elif dialogue and message_box(parent):
+                        regions = messages
+                    else:
+                        continue
+                    box = parent.rectangle()
+                    regions.add(((box.left-l)/(r-l), (box.top-t)/(b-t),
+                                 (box.right-l)/(r-l), (box.bottom-t)/(b-t)))
+                self.guard()
+                if dialogue and not messages:
+                    rows = []
                 else:
-                    continue
-                box = parent.rectangle()
-                regions.add(((box.left-l)/(r-l), (box.top-t)/(b-t),
-                             (box.right-l)/(r-l), (box.bottom-t)/(b-t)))
-            self.guard()
-            if dialogue and not messages:
-                return []
-            return [row for row in self.vision(area)
-                    if (not dialogue or any(inside(row, box) for box in messages))
-                    and not any(inside(row, box) for box in menus)]
+                    rows = [row for row in self.vision(area)
+                            if (not dialogue or any(inside(row, box) for box in messages))
+                            and not any(inside(row, box) for box in menus)]
+            if layout:
+                for row in rows:
+                    row['col'] = round(column_x(row['x'], layout['column']), 4)
+            return rows
         if action == 'crop':
             return base64.b64encode(cv2.imencode('.png',self.capture(area))[1]).decode()
         adaptive = bool(req.get('adaptive')) and self.host == 'kf.zto.com'

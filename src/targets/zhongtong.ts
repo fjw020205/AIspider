@@ -19,21 +19,20 @@ const target={...browser,host:'kf.zto.com'}
 const history=[.2,.22,.97,.74]
 const input={area:[.2,.74,.98,1],rule:{role:'Edit'},adaptive:true}
 const send={area:[.2,.74,.98,1],rule:{text:'发送'},adaptive:true}
-const columnX=(i:{x:number,col?:number})=>i.col??i.x
+const isAgentSide=(i:{x:number,col?:number})=>i.col!==undefined?i.col<=.45:i.x<.48
+const isSelfSide=(i:{x:number,col?:number})=>i.col!==undefined?i.col>=.55:i.x>.69
+const layoutConflict=(i:{x:number,col?:number,hint?:'我方'|'客服'})=>(i.hint==='客服'&&isSelfSide(i))||(i.hint==='我方'&&isAgentSide(i))
 
 export function messages(rows:Item[]){
-  return rows.slice().sort((a,b)=>a.y-b.y).map(i=>{
-    const x=columnX(i)
-    return {side:x<.48?'agent':x>.69?'self':'unknown',text:i.text.trim(),source:i.role}
-  })
+  return rows.slice().sort((a,b)=>a.y-b.y).map(i=>({
+    side:isAgentSide(i)?'agent':isSelfSide(i)?'self':'unknown',text:i.text.trim(),source:i.role
+  }))
 }
 const LAYOUT_ERROR='页面布局或缩放与校准不一致，已停止（请恢复浏览器默认缩放并最大化窗口后重试）'
 export function checkLayout<T extends Pick<Item,'clipped'|'hint'|'x'|'col'>>(rows:T[]){
   for(const row of rows){
     if(row.clipped) throw Error(LAYOUT_ERROR)
-    const x=columnX(row)
-    if(row.hint==='客服'&&x>.69) throw Error(LAYOUT_ERROR)
-    if(row.hint==='我方'&&x<.48) throw Error(LAYOUT_ERROR)
+    if(layoutConflict(row)) throw Error(LAYOUT_ERROR)
   }
   return rows
 }
@@ -44,7 +43,7 @@ export async function readChecked<T extends Item>(readItems:()=>Promise<T[]>){
     const rows=await readItems()
     try{return checkLayout(rows)}
     catch(error){
-      const conflict=rows.some(row=>(row.hint==='客服'&&row.x>.69)||(row.hint==='我方'&&row.x<.48))
+      const conflict=rows.some(layoutConflict)
       if(attempt>=LAYOUT_RETRY_LIMIT-1||conflict||!rows.some(row=>row.clipped)) throw error
       await new Promise(resolve=>setTimeout(resolve,LAYOUT_RETRY_MS))
     }

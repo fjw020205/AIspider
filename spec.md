@@ -1,3 +1,29 @@
+# AIspider｜T2 + M｜开发第83轮：中通客服页 OCR/视觉路径自适应几何与列坐标阈值统一（D33-1 剩余部分）
+
+## 范围
+- `python/desktop.py` 新增只读动作 `layout`：host 为 kf.zto.com 时用整窗控件锚点计算并返回 `column/history/actions`；缺锚点报布局错误。`ocr` 动作带 `adaptive:true` 且 host 为 kf.zto.com 时，先由锚点计算自适应布局，用自适应历史区域调用本地识别，并为每条识别结果附加列内归一化横坐标 `col`（保留 `excludeSuggestions`/`dialogueOnly` 过滤，过滤区域同样基于自适应历史区域）。
+- `src/targets.ts`：`readText` 在扫描无文本且带 `adaptive` 时，先取 `layout`，用其 `history` 作为 OCR/裁图区域并传 `adaptive:true`；视觉模型结果的坐标按自适应区域映射并附加 `col`；`layout` 返回无效时停止并报布局错误。
+- `src/engine.ts`：`recognize` 在显式 OCR 或扫描无控件回落 OCR 且 `extra.adaptive` 时，先取 `layout`，用其 `history` 作为 OCR 区域并传 `adaptive:true`；无效布局停止。
+- `src/targets/zhongtong.ts`：`messages`/`checkLayout`/`readChecked` 的方向与冲突判定统一：有 `col` 时按列内坐标（≤ .45 客服、≥ .55 我方），无 `col` 时保持旧窗口坐标阈值（< .48 客服、> .69 我方）。
+- 先红单测（Python 4 条、Node 5 条）+ 变异验证 + 全量回归 + 真实中通客服页只读复验（不输入不点击不发送）。
+
+## 不做
+- 不改变 UIA 气泡几何判定；不改变 OCR 外部模型提示词与解析校验；不给 OCR 结果伪造 `hint`/`clipped`（无 UIA 气泡框时不虚报）；不修改 `crop` 动作语义；不做非最大化窗口真实复验；不发送任何消息。
+
+## 验收
+- Python 单测：`layout` 动作由锚点返回预期列/历史/操作区域；`ocr adaptive` 用自适应历史区域识别并附加 `col`；`ocr adaptive` 在 `dialogueOnly` 下按自适应区域过滤且区域外行被排除；缺锚点报布局错误。
+- Node 单测：`readText` 扫描无文本时按 `layout.history` 调 `ocr` 并保留 `col`；无效布局停止；视觉模型结果按自适应区域映射并带 `col`；`messages`/`checkLayout` 有 `col` 时用 .45/.55 阈值、无 `col` 保持旧阈值；`engine.recognize` 显式 OCR 与回落 OCR 均先取布局并传 `adaptive:true`。
+- 回归：`npm.cmd test`、Python `tests.test_adaptive` 与全量 unittest、`npm.cmd run build`、`npm.cmd run desktop:smoke`。
+- 变异：分别破坏 `layout` 区域、`ocr` 的 `col`、`readText` 自适应分支、引擎 OCR 自适应分支、列阈值，对应测试必须变红。
+
+## 欠债
+- 先红：Python `tests.test_adaptive` → `Ran 12 tests` `FAILED (failures=3, errors=1)`；Node 定向 `node --test --test-name-pattern "D33-1|C23-3" tests/target.test.ts tests/engine.test.ts` → `# tests 16` `# pass 11` `# fail 5`。
+- 实现后定向：Python `Ran 12 tests` `OK`；Node 定向 `# tests 16` `# pass 16` `# fail 0`。
+- 变异：① 去掉 `ocr` 自适应区域 → Python `FAILED (failures=2)`；② 去掉 `ocr` 附加 `col` → `FAILED (errors=2)`；③ `readText` 改用旧区域 → Node `# pass 10 / # fail 2`；④ 引擎去掉自适应 OCR → `# pass 3 / # fail 1`；⑤ 列坐标回退旧阈值 → `# pass 11 / # fail 1`；均已恢复并复绿。
+- 回归：`npm.cmd test` → `# tests 178` `# pass 178` `# fail 0`；Python `Ran 97 tests OK`；`npm.cmd run build` 退出 0；`npm.cmd run desktop:smoke` PASS 19、无 FAIL。
+- 真实只读复验（14:28–14:31，专用浏览器 1574134，在线客服页，`%TEMP%\d33-verify\real_ocr.py`，不输入不点击不发送）：`layout` 返回列 `[0.277, 0.966]`、历史 `[0.277, 0.104, 0.966, 0.74]`、操作 `[0.257, 0.72, 0.986, 0.957]`；旧 OCR 10 条无 `col`、无欢迎气泡；自适应 OCR 11 条带 `col`（欢迎气泡 `x=0.423 col=0.2124` 判 agent）；自适应 `dialogueOnly` 仅 1 条欢迎气泡 `col=0.2124`；`.\stop.cmd` 关闭专用浏览器 7 进程。
+- 自检：① 规格逐条跑过；② 变异五条均红后恢复；③ 这次没做：OCR 结果无 UIA 角色区分（真实自适应 OCR 含右上角「设置及其他」被列坐标判为 self、菜单项仍会进入 OCR 结果，流程 OCR 模式仍需人工核对/后续按 UIA 区域过滤）；OCR 无 `hint`/`clipped`；顺手加的：无；改到范围外的：无；④ 留债：真实转接过渡二次复验；真实非最大化窗口复验；OCR 路径无 UIA 气泡框，`clipped`/方向冲突提示仍仅 UIA 路径有；OCR 流程模式页面文字/菜单过滤待办。
+
 # AIspider｜T2 + M｜开发第82轮：中通客服页锚点自适应定位（D33-1 自适应定位部分）
 
 ## 范围

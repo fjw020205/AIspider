@@ -146,5 +146,58 @@ class AdaptiveRun(unittest.TestCase):
             driver.run({'action': 'scan', 'area': [.2, .22, .97, .74], 'bubbles': True, 'adaptive': True})
 
 
+class AdaptiveOcr(unittest.TestCase):
+    driver = AdaptiveRun.driver
+
+    def test_C82_1_layout_action_returns_adaptive_geometry(self):
+        driver = self.driver()
+        driver.controls = lambda area: []
+        layout = driver.run({'action': 'layout'})
+        self.assertAlmostEqual(layout['column'][0], .30, places=3)
+        self.assertAlmostEqual(layout['column'][1], .93, places=3)
+        self.assertEqual(layout['history'], [layout['column'][0], .1, layout['column'][1], .75])
+        self.assertAlmostEqual(layout['actions'][0], .28, places=3)
+        self.assertAlmostEqual(layout['actions'][1], .73, places=3)
+        self.assertAlmostEqual(layout['actions'][2], .95, places=3)
+        self.assertAlmostEqual(layout['actions'][3], .9575, places=3)
+
+    def test_C82_2_ocr_adaptive_uses_history_area_and_marks_column(self):
+        driver = self.driver()
+        calls = []
+        driver.controls = lambda area: (calls.append(area), [])[1]
+        seen = []
+        rows = [{'role': 'OCR', 'text': '客服消息', 'x': .40, 'y': .30},
+                {'role': 'OCR', 'text': '我方消息', 'x': .85, 'y': .50}]
+        driver.vision = Mock(side_effect=lambda area: (seen.append(area), rows)[1])
+        out = driver.run({'action': 'ocr', 'area': [.2, .22, .97, .74], 'adaptive': True})
+        self.assertEqual(calls, [[0, 0, 1, 1]])
+        self.assertEqual(seen, [[.30, .1, .93, .75]])
+        self.assertEqual([r['col'] for r in out], [round((.40 - .30) / .63, 4), round((.85 - .30) / .63, 4)])
+
+    def test_C82_3_ocr_adaptive_dialogue_filters_in_adaptive_area(self):
+        driver = self.driver()
+        pairs = [({'role': 'Text', 'x': .40, 'y': .30, 'text': '客服消息'},
+                  text_control('message', Rect(320, 200, 500, 280), (1, 1)))]
+        areas = []
+        driver.controls = lambda area: (areas.append(area), pairs)[1]
+        rows = [{'role': 'OCR', 'text': '客服消息', 'x': .40, 'y': .30},
+                {'role': 'OCR', 'text': '侧栏', 'x': .05, 'y': .30}]
+        driver.vision = Mock(return_value=rows)
+        out = driver.run({'action': 'ocr', 'area': [.2, .22, .97, .74], 'adaptive': True,
+                          'excludeSuggestions': True, 'dialogueOnly': True})
+        self.assertEqual(areas, [[0, 0, 1, 1], [.30, .1, .93, .75]])
+        self.assertEqual([r['text'] for r in out], ['客服消息'])
+        self.assertEqual(out[0]['col'], round((.40 - .30) / .63, 4))
+
+    def test_C82_4_ocr_adaptive_without_anchors_stops(self):
+        driver = self.driver()
+        driver.anchors = {'doc': Rect(100, 80, 990, 790)}
+        driver.controls = lambda area: []
+        driver.vision = Mock()
+        with self.assertRaisesRegex(ValueError, '页面布局或缩放不一致'):
+            driver.run({'action': 'ocr', 'area': [.2, .22, .97, .74], 'adaptive': True})
+        driver.vision.assert_not_called()
+
+
 if __name__ == '__main__':
     unittest.main()

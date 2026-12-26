@@ -337,6 +337,7 @@ test('任务配置中心：流程识别策略与回复超时按配置生效',asy
     const items:[{role:string,text:string,x:number,y:number}]=[{role:'Text',text:'历史消息',x:.3,y:.3}]
     const driver={async call(action:string,args?:any){
       if(action==='bind'||action==='type') return true
+      if(action==='layout') return {column:[.2,.97],history:[.2,.22,.97,.74],actions:[.2,.74,.98,1]}
       if(action==='scan'){scans++;return items.map(item=>({...item}))}
       if(action==='ocr'){ocrs++;return items.map(item=>({...item}))}
       if(action==='click'){assert.equal(args.expectedDraft,'你好，我想查询网点的联系电话');items.push({role:'Text',text:args.expectedDraft,x:.8,y:.4});return true}
@@ -531,6 +532,73 @@ test('D33-1 自适应读取：readText 透传额外扫描参数',async()=>{
   assert.deepEqual(items,[line])
   assert.equal(args.adaptive,true)
   assert.equal(args.bubbles,true)
+})
+test('D33-1 自适应 OCR：扫描无文本时按 layout 历史区域识别并保留列坐标',async()=>{
+  const calls:any[]=[]
+  const driver={async call(action:string,args?:any){
+    calls.push([action,args])
+    if(action==='scan') return [{role:'Button',text:'菜单',x:.1,y:.1}]
+    if(action==='layout') return {column:[.3,.93],history:[.3,.1,.93,.75],actions:[.28,.73,.95,.96]}
+    if(action==='ocr') return [{role:'OCR',text:'客服消息',x:.4,y:.3,col:.1587}]
+    throw Error('未预期动作：'+action)
+  }}
+  const rows=await readText(driver,[.2,.22,.97,.74],false,true,{adaptive:true})
+  assert.deepEqual(rows,[{role:'OCR',text:'客服消息',x:.4,y:.3,col:.1587}])
+  assert.deepEqual(calls.map(call=>call[0]),['scan','layout','ocr'])
+  assert.deepEqual(calls[2][1],{area:[.3,.1,.93,.75],adaptive:true})
+})
+test('D33-1 自适应 OCR：layout 区域无效时停止且不调用 OCR',async()=>{
+  const calls:string[]=[]
+  const driver={async call(action:string){
+    calls.push(action)
+    if(action==='scan') return []
+    if(action==='layout') return {history:[.3,.1]}
+    throw Error('未预期动作：'+action)
+  }}
+  await assert.rejects(()=>readText(driver,[.2,.22,.97,.74],false,true,{adaptive:true}),/页面布局或缩放不一致/)
+  assert.deepEqual(calls,['scan','layout'])
+})
+test('D33-1 自适应视觉：按自适应区域裁图、映射坐标并附加列坐标',async()=>{
+  const calls:any[]=[]
+  const env={base:process.env.VISION_BASE_URL,key:process.env.VISION_API_KEY}
+  const originalFetch=globalThis.fetch
+  process.env.VISION_BASE_URL='http://localhost:9'
+  process.env.VISION_API_KEY='test-key'
+  globalThis.fetch=(async()=>({ok:true,json:async()=>({choices:[{message:{content:JSON.stringify([{text:'视觉消息',x:.2,y:.5}])}}]})})) as any
+  try{
+    const driver={async call(action:string,args?:any){
+      calls.push([action,args])
+      if(action==='scan') return []
+      if(action==='layout') return {column:[.3,.93],history:[.3,.1,.93,.75],actions:[.28,.73,.95,.96]}
+      if(action==='ocr') return []
+      if(action==='crop') return 'png'
+      throw Error('未预期动作：'+action)
+    }}
+    const rows=await readText(driver,[.2,.22,.97,.74],true,false,{adaptive:true})
+    assert.deepEqual(calls.map(call=>call[0]),['scan','layout','ocr','crop'])
+    assert.deepEqual(calls[3][1],{area:[.3,.1,.93,.75]})
+    assert.equal(rows.length,1)
+    assert.equal(rows[0].text,'视觉消息')
+    assert.ok(Math.abs(rows[0].x-.426)<1e-9)
+    assert.ok(Math.abs(rows[0].y-.425)<1e-9)
+    assert.equal(rows[0].col,.2)
+  } finally {
+    globalThis.fetch=originalFetch
+    if(env.base===undefined) delete process.env.VISION_BASE_URL; else process.env.VISION_BASE_URL=env.base
+    if(env.key===undefined) delete process.env.VISION_API_KEY; else process.env.VISION_API_KEY=env.key
+  }
+})
+test('D33-1 列坐标阈值：气泡方向与冲突按列内坐标统一（≤.45 客服、≥.55 我方）',()=>{
+  const rows=messages([
+    {role:'Text',x:.9,y:.2,text:'客服消息',col:.45},
+    {role:'Text',x:.1,y:.3,text:'我方消息',col:.55},
+    {role:'Text',x:.5,y:.4,text:'居中提示',col:.5},
+    {role:'Text',x:.5,y:.5,text:'旧版居中'}
+  ])
+  assert.deepEqual(rows.map(row=>row.side),['agent','self','unknown','unknown'])
+  assert.equal(checkLayout([{role:'Text',x:.9,y:.2,text:'客服消息',col:.45,hint:'客服'},{role:'Text',x:.1,y:.3,text:'我方消息',col:.55,hint:'我方'}]).length,2)
+  assert.throws(()=>checkLayout([{role:'Text',x:.9,y:.2,text:'错位',col:.6,hint:'客服'}]),/页面布局或缩放与校准不一致/)
+  assert.throws(()=>checkLayout([{role:'Text',x:.1,y:.3,text:'错位',col:.4,hint:'我方'}]),/页面布局或缩放与校准不一致/)
 })
 test('D33-1 自适应写入：自动发送向 type 与 click 传 adaptive',async()=>{
   let n=0
