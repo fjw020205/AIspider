@@ -1,7 +1,7 @@
 import sys
 import unittest
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'python'))
 import desktop as d
@@ -266,6 +266,62 @@ class AdaptiveOcrFilter(unittest.TestCase):
         self.assertEqual(areas, [[0, 0, 1, 1], [.30, .1, .93, .75]])
         self.assertEqual([r['text'] for r in out], ['欢迎'])
         self.assertEqual(out[0]['col'], round((.40 - .30) / .63, 4))
+
+
+class AdaptiveOcrGeometry(unittest.TestCase):
+    driver = AdaptiveRun.driver
+
+    def test_C97_1_recognize_returns_box(self):
+        class FakeImage:
+            shape = (100, 100, 3)
+        fake = Mock(return_value=([
+            ([[10, 20], [50, 20], [50, 40], [10, 40]], '客服消息', .99),
+            ([[0, 0], [10, 0], [10, 10], [0, 10]], '低分', .5),
+        ], None))
+        with patch.object(d, 'model', return_value=fake):
+            rows = d.recognize(FakeImage())
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]['text'], '客服消息')
+        self.assertEqual(rows[0]['box'], [.1, .2, .5, .4])
+        self.assertAlmostEqual(rows[0]['x'], .3, places=3)
+        self.assertAlmostEqual(rows[0]['y'], .3, places=3)
+
+    def test_C97_2_vision_maps_box_into_window_coordinates(self):
+        driver = self.driver()
+        driver.capture = Mock(return_value=b'x')
+        driver.guard = Mock()
+        with patch.object(d, 'recognize', return_value=[{'role': 'OCR', 'text': '消息', 'x': .5, 'y': .5, 'box': [0, .2, 1, .4]}]):
+            rows = driver.vision([.2, .2, .8, .8])
+        for actual, expected in zip(rows[0]['box'], [.2, .32, .8, .44]):
+            self.assertAlmostEqual(actual, expected, places=3)
+        self.assertAlmostEqual(rows[0]['x'], .5, places=3)
+        self.assertAlmostEqual(rows[0]['y'], .5, places=3)
+
+    def test_C97_3_adaptive_ocr_marks_hint_and_edge_clipped(self):
+        driver = self.driver()
+        driver.controls = lambda area: []
+        area = [.30, .1, .93, .75]
+        rows = [
+            {'role': 'OCR', 'text': '客服消息', 'x': .40, 'y': .30, 'box': [.32, .30, .50, .35]},
+            {'role': 'OCR', 'text': '我方消息', 'x': .85, 'y': .50, 'box': [.60, .50, .9295, .55]},
+            {'role': 'OCR', 'text': '居中提示', 'x': .615, 'y': .60, 'box': [.45, .60, .75, .65]},
+        ]
+        driver.vision = Mock(return_value=[dict(r) for r in rows])
+        out = driver.run({'action': 'ocr', 'area': [.2, .22, .97, .74], 'adaptive': True})
+        self.assertEqual([r.get('hint') for r in out], ['客服', '我方', None])
+        self.assertAlmostEqual(out[0]['col'], round((.40 - .30) / .63, 4), places=4)
+        self.assertNotIn('clipped', out[0])
+        self.assertEqual(out[1].get('clipped'), True)
+        self.assertNotIn('clipped', out[2])
+        self.assertEqual(area, [.30, .1, .93, .75])
+
+    def test_C97_4_non_adaptive_ocr_keeps_no_geometry(self):
+        driver = self.driver()
+        driver.controls = lambda area: []
+        rows = [{'role': 'OCR', 'text': '客服消息', 'x': .40, 'y': .30}]
+        driver.vision = Mock(return_value=[dict(r) for r in rows])
+        out = driver.run({'action': 'ocr', 'area': [.2, .22, .97, .74]})
+        self.assertEqual(out, rows)
 
 
 if __name__ == '__main__':

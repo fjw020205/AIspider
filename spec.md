@@ -1,3 +1,21 @@
+# AIspider｜T2 + M｜开发第97轮：D33-1 OCR 路径列内方向与触边裁切几何
+
+## 范围
+- Python OCR 识别结果新增归一化识别框 `box:[x1,y1,x2,y2]`（相对当前识别图像），窗口视觉映射 `vision(area)` 将 `box` 同步映射为窗口坐标。
+- 自适应布局 OCR 路径（有 `layout` 时）为每条结果补充 `col`（沿用列内归一化坐标）、`hint`（`col<=.45` 为「客服」，`col>=.55` 为「我方」，中间不标）与触边 `clipped:true`（识别框触到自适应历史区域边缘 0.1% 容差时标记）。
+- 保持非自适应 OCR 行为不变（无列几何时不标 `hint`/`clipped`，仍只返回文本与坐标）；保持 OCR 流程过滤（`excludeSuggestions`/`dialogueOnly`）与现有 `readChecked` 布局错误重试语义（`clipped` 触发有界重试，方向冲突立即停止）。
+- 同步说明文档并诚实记录限制：OCR 仍无法感知文字完整但气泡被裁的情况，非自适应 OCR 无 hint/clipped，真实页面现场复验仍留债。
+
+## 不做
+- 不引入新 OCR 依赖、不改 RapidOCR 版本/阈值与现有坐标含义；不实现远程视觉模型（D47-1）；不做真实中通页面 OCR 验证；不改 UIA 气泡几何逻辑。
+
+## 验收
+- Python 单测：`tests/test_adaptive.py` 新增 `C97-1`：`recognize` 对高分结果输出 `box`（低分过滤仍生效）；`C97-2`：`vision` 将 `box` 从识别区域坐标映射到窗口坐标；`C97-3`：自适应 OCR 中列内 `col` 同时给出客服/我方/居中无 hint，识别框触历史区域边缘标 `clipped`、框内结果不标 `clipped`。先红后绿并做变异验证。
+- 回归：`.venv\Scripts\python.exe -B -m unittest discover -s tests`、`npm.cmd test`、`npm.cmd run build`、`npm.cmd run desktop:smoke` 通过。
+
+## 欠债
+- 剩余：OCR 仍无法感知文字完整但气泡被裁的情况；非自适应 OCR 无列几何不标 hint/clipped；既无 Text 也无 message Group 时只能过滤菜单建议；转接过渡瞬态裁切重试真实未触发；真实非最大化窗口现场未复验；触边 clipped 使用历史区域 0.1% 容差属于识别框近似判定，需现场观察误报。
+
 # AIspider｜T2 + M｜开发第96轮：D49-1 工作流并行执行步骤
 
 ## 范围

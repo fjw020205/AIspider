@@ -32,9 +32,15 @@ def model():
 def recognize(image):
     rows, _ = model()(image)
     h, w = image.shape[:2]
-    return [dict(text=text, role='OCR', x=float(np.mean(box, axis=0)[0]/w),
-                 y=float(np.mean(box, axis=0)[1]/h))
-            for box, text, score in rows or [] if float(score) >= .8]
+    out = []
+    for box, text, score in rows or []:
+        if float(score) < .8:
+            continue
+        points = np.asarray(box, dtype=float)
+        xs, ys = points[:, 0] / w, points[:, 1] / h
+        out.append(dict(text=text, role='OCR', x=float(np.mean(xs)), y=float(np.mean(ys)),
+                        box=[float(xs.min()), float(ys.min()), float(xs.max()), float(ys.max())]))
+    return out
 
 
 def shortcut(box):
@@ -55,6 +61,22 @@ LAYOUT_ERROR = '页面布局或缩放不一致，已停止（请恢复浏览器�
 def column_x(x, column):
     left, right = column
     return (x - left) / (right - left)
+
+
+def ocr_geometry(row, column, area):
+    col = column_x(row['x'], column)
+    row['col'] = round(col, 4)
+    if col <= .45:
+        row['hint'] = '客服'
+    elif col >= .55:
+        row['hint'] = '我方'
+    box = row.get('box')
+    if isinstance(box, list) and len(box) == 4 and all(isinstance(v, (int, float)) for v in box):
+        l, t, r, b = area
+        tx, ty = (r - l) * .001, (b - t) * .001
+        if box[0] <= l + tx or box[1] <= t + ty or box[2] >= r - tx or box[3] >= b - ty:
+            row['clipped'] = True
+    return row
 
 
 def adaptive_geometry(rect, doc, edit, send):
@@ -450,6 +472,9 @@ class DesktopDriver:
         for row in rows:
             row['x'] = x + row['x']*(u-x)
             row['y'] = y + row['y']*(v-y)
+            if isinstance(row.get('box'), list) and len(row['box']) == 4:
+                bx1,by1,bx2,by2 = row['box']
+                row['box'] = [x + bx1*(u-x), y + by1*(v-y), x + bx2*(u-x), y + by2*(v-y)]
         self.last = (key, rows)
         return rows
 
@@ -519,7 +544,7 @@ class DesktopDriver:
                             and not any(inside(row, box) for box in menus)]
             if layout:
                 for row in rows:
-                    row['col'] = round(column_x(row['x'], layout['column']), 4)
+                    ocr_geometry(row, layout['column'], layout['history'])
             return rows
         if action == 'crop':
             return base64.b64encode(cv2.imencode('.png',self.capture(area))[1]).decode()
