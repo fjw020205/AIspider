@@ -1,3 +1,22 @@
+# AIspider｜T2 + M｜开发第88轮：v1.0.1 标签发布链路真实验证（D50-2）
+
+## 范围
+- `package.json` 与 `config/release.json` 版本由 `1.0.0` 升到 `1.0.1`（不改业务代码、不改依赖、不改发布脚本逻辑）。
+- 提交并推送 `main` 后创建 annotated tag `v1.0.1` 并推送，真实触发 GitHub Actions：`test` 任务（构建 + Node/Python 测试）与 `release` 任务（`npm.cmd run release -- --no-runtime --skip-smoke` → 压缩 `release/AIspider-*` → `gh release create`）。
+- 核对 `v1.0.1` Release 与资产 `AIspider-release.zip`，下载并解压检查包内 `AIspider-1.0.1/` 的启动器、入口、版本说明与测试报告；同步 README/WORK/spec/验证记录/规格索引。
+
+## 不做
+- 不实现安装包（exe/msi）、代码签名、自动更新；不修改 `v1.0.0` 标签或 Release；不改 `tools/release.ts`、`.github/workflows/ci.yml` 与任何业务源码；不引入新依赖；不发送真实客服消息。
+
+## 验收
+- `package.json` 与 `config/release.json` 版本均为 `1.0.1`；`npm.cmd test`、Python 全量 unittest、`npm.cmd run build`、`npm.cmd run desktop:smoke` 全部通过。
+- 推送 tag `v1.0.1` 后 GitHub Actions 运行成功：`test` 任务 PASS，`release` 任务 PASS（非跳过）。
+- `gh release view v1.0.1` 存在且资产含 `AIspider-release.zip`；解压后含 `AIspider-1.0.1/AIspider.cmd`、`dist/main.mjs`、`config/release.json`（版本 1.0.1）、`RELEASE_NOTE.md`、`test-report.md`。
+- 文档同步后 `npm.cmd run ops:check` 输出 `PASS 7 / SKIP 0`。
+
+## 欠债
+- 待执行记录。
+
 # AIspider｜T2 + M｜开发第87轮：真实工作台崩溃→重启→核对→继续复验（D43-1，无代码改动）
 
 ## 范围
