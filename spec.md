@@ -1,3 +1,25 @@
+# AIspider｜T2 + M｜开发第86轮：cmd 中文日志按控制台代码页输出（D56-1 真实复看未通过）
+
+## 范围
+- `src/worker.ts`：启动 Python worker 前读取 Windows 控制台输出代码页（`chcp` 数字；65001 或无控制台按 UTF-8，其他按 `cp<代码页>`），通过环境变量 `AISPIDER_STDERR_ENCODING` 传给 worker；`forwardStderr` 改为透传原始字节，不再按 UTF-8 解码后重编码写 `process.stderr`。
+- `python/worker.py`：按 `AISPIDER_STDERR_ENCODING` 重配 `sys.stderr`（含错误策略，默认 `replace`），日志中文按控制台代码页编码；协议 stdout 始终 UTF-8，JSON Lines 行为不变；配置与主循环拆开以便单测。
+- 先红单测（Node + Python）+ 变异验证 + 全量回归 + 真实 cmd 窗口复看中文日志。
+
+## 不做
+- 不改控制台代码页（不执行 `chcp` 改用户窗口）；不改 Python 日志内容与格式；不改 JSON Lines 协议字段；不改工作台界面与流程逻辑；不新增依赖。
+
+## 验收
+- Node 单测：`codePageEncoding('Active code page: 936')` 与中文输出 `活动代码页: 936` 返回 `cp936:replace`；`65001` 返回 `utf-8:replace`；空输出返回 `utf-8:replace`；`forwardStderr` 透传 GBK 字节不改变字节内容；`worker('cp936:replace')` 仍能 `ping` 返回 `就绪`。
+- Python 单测：`configure` 在 `AISPIDER_STDERR_ENCODING=cp936:replace` 时把 stderr 重配为 `cp936`、协议 stdout 重配为 `utf-8`，并按 `cp936` 写出中文日志字节；未设置环境变量时 stderr 保持 `utf-8`。
+- 回归：`npm.cmd test`、Python 全量 unittest、`npm.cmd run build`、`npm.cmd run desktop:smoke`。
+- 变异：恢复 `forwardStderr` 的 UTF-8 解码重编码、去掉 worker 的 stderr 重配，对应测试必须变红。
+- 真实 cmd 复看：用户在默认代码页 936 的 cmd 中启动工作台并触发任务，中文日志清晰无乱码、无报错。
+
+## 欠债
+- 真实复看（14:54，用户 cmd 默认代码页 936，`npm.cmd run desktop` 启动）：日志显示「2026-12-26 14:54:41,277 INFO 鍟海绣...cookie ... 锛岀暥...」等乱码且不报错；确认是 Python UTF-8 字节被 cmd 按 GBK 解码，dev56 的 UTF-8 透传未按控制台代码页适配，D56-1 未通过，纳入本轮修复。
+- 执行记录：先红 Node `tests/protocol.test.ts` 导入 `codePageEncoding` 失败（1 fail）、Python `tests.test_worker` `configure` 缺失（2 errors）；实现后定向 Node 4 pass / Python 2 OK；变异两条（恢复 `forwardStderr` UTF-8 解码重编码、`configure` 忽略环境变量）均变红后恢复；回归 Node 181 / Python 102 / build 0 / smoke PASS 19；用户现场复看确认 cmd 中文日志正常；真实控制台 `--control` 复验（15:13，`%TEMP%\d41-verify\control_pm.py`，浏览器保持前台，`WriteConsoleInputW` 注入真实按键）：`控制已启用` → `p`「已暂停，按 p 继续」→ 2 秒内 0 发送 → `p`「已继续自动发送」→ `m`「异常安全暂停（人工接管）：已切换人工接管，停止自动发送；未自动重试」→「流程结束：manual · 人工接管：已切换人工接管，停止自动发送」、`EXIT=1`、共 0 发送；专用浏览器最大化/无遮挡本人确认。
+- 遗留观察/限制：15:11 首次按键注入失败（`GetStdHandle` 无效）时流程自然运行，发送 2 条「人工客服」后机器人回复，第三次输入回读不一致安全暂停未发送（`输入回读不一致，未发送`），未重发，列为 D36-1/D33-1 观察项；日志重定向到文件时 Python 按控制台代码页输出会与 Node UTF-8 混写乱码，仅保证控制台显示。
+
 # AIspider｜T2 + M｜开发第85轮：真实转接复验暴露的机器人问候误判与发送回读整段滚出（D36-1/D33-1 真实复验缺陷）
 
 ## 范围
