@@ -48,6 +48,25 @@ function validateCondition(input:unknown){
   if((op==='gt'||op==='lt')&&(typeof input.value!=='number'||!Number.isFinite(input.value))) throw Error('大小比较需填写数字')
 }
 
+export function conditionWithOp(current:WorkflowCondition|undefined,op:WorkflowConditionOp|''):WorkflowCondition|undefined{
+  if(!op) return undefined
+  if(!current){
+    if(op==='truthy'||op==='exists') return {field:'result',op}
+    return {field:'result',op,value:op==='gt'||op==='lt'?0:''}
+  }
+  if(op==='truthy'||op==='exists') return {field:current.field,op}
+  if(op==='gt'||op==='lt') return {field:current.field,op,value:typeof current.value==='number'&&Number.isFinite(current.value)?current.value:0}
+  return {field:current.field,op,value:String(current.value??'')}
+}
+
+export function conditionValue(op:WorkflowConditionOp,value:string):string|number{
+  if(op==='gt'||op==='lt'){
+    const number=Number(value)
+    return value.trim()!==''&&Number.isFinite(number)?number:value
+  }
+  return value
+}
+
 function validArea(input:unknown):input is number[]{
   return Array.isArray(input)&&input.length===4&&input.every(value=>typeof value==='number'&&Number.isFinite(value)&&value>=0&&value<=1)&&input[0]<input[2]&&input[1]<input[3]
 }

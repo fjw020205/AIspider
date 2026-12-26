@@ -669,6 +669,21 @@ else app.whenReady().then(async()=>{
     if(!text().includes('识别区域需为 x1,y1,x2,y2')) return {ok:false,step:'click-area-invalid',result:text().slice(-240)}
     ;[...document.querySelectorAll('.wf-head button')].filter(b=>b.textContent==='删除').at(-1).click(); await wait(60)
     if(document.querySelectorAll('.wf-step').length!==before) return {ok:false,step:'remove',count:document.querySelectorAll('.wf-step').length}
+    typeSel.value='loop'; typeSel.dispatchEvent(new Event('change')); await wait(40)
+    ;[...document.querySelectorAll('button')].find(b=>b.textContent==='+ 添加到根').click(); await wait(60)
+    const isLoopRoot=s=>[...s.children].some(c=>c.classList.contains('wf-head')&&c.querySelector('b')?.textContent==='循环')
+    const loopRoot=()=>[...document.querySelectorAll('.wf-step')].filter(isLoopRoot).at(-1)
+    if(!loopRoot()||document.querySelectorAll('.wf-step').length!==before+2) return {ok:false,step:'loop-add',count:document.querySelectorAll('.wf-step').length}
+    const whileSel=[...loopRoot().querySelectorAll(':scope > label, :scope > .wf-row label')].find(l=>l.textContent.startsWith('循环条件'))?.querySelector('select')
+    if(!whileSel||whileSel.value!=='') return {ok:false,step:'while-init',value:whileSel?.value}
+    whileSel.value='contains'; whileSel.dispatchEvent(new Event('change')); await wait(60)
+    const whileField=[...loopRoot().querySelectorAll(':scope > label, :scope > .wf-row label')].find(l=>l.textContent.startsWith('条件字段'))?.querySelector('input')
+    const whileValue=[...loopRoot().querySelectorAll(':scope > label, :scope > .wf-row label')].find(l=>l.textContent.startsWith('比较值'))?.querySelector('input')
+    if(!whileField||whileField.value!=='result'||!whileValue||whileValue.value!=='') return {ok:false,step:'while-fields',field:whileField?.value,value:whileValue?.value}
+    whileField.value='summary'; whileField.dispatchEvent(new Event('input')); whileValue.value='完成'; whileValue.dispatchEvent(new Event('input')); await wait(60)
+    if([...loopRoot().querySelectorAll(':scope > label, :scope > .wf-row label')].find(l=>l.textContent.startsWith('条件字段'))?.querySelector('input')?.value!=='summary') return {ok:false,step:'while-edit'}
+    ;[...loopRoot().querySelectorAll(':scope > .wf-head .wf-actions button')].find(b=>b.textContent==='删除').click(); await wait(60)
+    if(document.querySelectorAll('.wf-step').length!==before) return {ok:false,step:'loop-remove',count:document.querySelectorAll('.wf-step').length}
     ;[...document.querySelectorAll('button')].find(b=>b.textContent==='离线试运行').click()
     for(let i=0;i<60&&!text().includes('完成 · 步骤')&&!text().includes('试运行失败');i++) await wait(50)
     if(!text().includes('完成 · 步骤 6 · 模型调用 3 次 · 不调用真实模型')) return {ok:false,step:'run',result:document.querySelector('.wf-result')?.innerText}

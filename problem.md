@@ -1,5 +1,9 @@
  # AIspider 问题记录
 
+2026-12-26｜开发95（循环步骤支持 while 条件但界面只能改次数，D49-1 复杂参数表单）｜引擎与校验已支持循环步骤可选 `while` 条件，但流程编排界面只暴露循环次数和循环体，用户无法在界面设置或清除条件，只能手改保存文件；条件步骤与循环条件切换时清理/转换比较值的规则也重复易分叉。处理：`src/workflow.ts` 导出 `conditionWithOp`（新建默认字段 result、按操作给默认值、truthy/exists 删除 value、gt/lt 保留数字或归 0、其他转字符串）与 `conditionValue`（gt/lt 合法数字转 number、非法或空保留原文）；`desktop/ui.ts` 条件步骤改用共用纯函数，循环步骤新增可选「循环条件（可选）」下拉与按需「条件字段/比较值」，切回不设置为删除 `while`；冒烟覆盖循环条件初始为空、选择包含后默认字段 result/空比较值、可编辑并删除循环步骤。验证：C95-1 先红（缺导出）后绿；变异 truthy 保留旧 value 后 C95-1 报 AssertionError；冒烟 PASS 20；全量 Node 191 / Python 104 / build 0。预防（规则化去向：测试用例 + 冒烟检查）：`tests/workflow.test.ts` C95-1 锁定操作切换与值解析；`desktop/main.ts` 流程编排冒烟锁定循环条件表单呈现、编辑与删除；条件字段/比较值逻辑后续统一走这两个纯函数；并行执行与其他动作复杂参数仍留债。
+- 编号：D49-1（循环条件表单子项）；状态：已完成；剩余：其他动作复杂参数表单、并行执行、真实网页点击/输入
+- 规则化去向：`tests/workflow.test.ts` C95-1 + `desktop/main.ts` 流程编排冒烟
+
 2026-12-26｜开发94（点击/输入动作识别区域只在界面可填、真实运行被白名单拒绝并丢弃，D49-1）｜开发93 给 click/input 表单加了识别区域且 `actionArea` 支持覆盖，但 `src/workflowRun.ts` 的 `validateActionArgs` 白名单仍是点击 `text/role`、输入 `text/field`，真实运行会报「点击参数包含未支持字段：area」；即使放行，`normalizeActArgs` 也会重建对象时丢掉 area，导致区域覆盖到不了适配器。处理：点击/输入参数白名单加入 `area`，`normalizeActArgs` 保留 area 数组副本；`validateWorkflow` 继续在运行前校验区域并拒绝非法值。验证：C94-1 先红（点击参数包含未支持字段：area）后绿；变异让 normalize 丢弃 area 后 C94-1 报 AssertionError；全量 Node 190 / Python 104 / build 0。预防（规则化去向：测试用例 + 冒烟检查）：`tests/workflow-run.test.ts` C94-1 锁定点击/输入 area 透传与非法区域拒绝；后续新增动作参数必须同时改白名单、规范化与运行测试；`desktop/main.ts` 冒烟覆盖界面表单与运行接线。
 - 编号：D49-1（动作区域运行透传子项）；状态：已完成；剩余：其他动作复杂参数表单、并行执行、真实网页点击/输入
 - 规则化去向：`tests/workflow-run.test.ts` C94-1 + `tests/workflow.test.ts` C93-1

@@ -7,7 +7,7 @@ import type {TaskRecord} from '../src/taskStore.ts'
 import {TASK_CONFIG_KEY,parseTaskConfig} from '../src/taskConfig.ts'
 import {LAST_FRAME_KEY,RUN_LOGS_KEY,parseFrame,parseLogs,serializeFrame,serializeLogs} from '../src/viewSnapshot.ts'
 import type {ModelCallRow,ModelCallSummary} from '../src/modelLog.ts'
-import {demoWorkflow,runWorkflow,validateWorkflow,type WorkflowActionOp,type WorkflowConditionOp,type WorkflowResult,type WorkflowStep} from '../src/workflow.ts'
+import {conditionValue,conditionWithOp,demoWorkflow,runWorkflow,validateWorkflow,type WorkflowActionOp,type WorkflowConditionOp,type WorkflowResult,type WorkflowStep} from '../src/workflow.ts'
 const api=window.desk
 const simulation=shallowRef<Snapshot>(), scenario=ref('normal')
 const advancing=ref(false)
@@ -471,16 +471,11 @@ function renderWorkflowStep(step:WorkflowStep):any{
       workflowField('字段',cond.field,value=>patchWorkflowStep(step.id,item=>{if(item.type==='condition') item.condition.field=value})),
       select('判断',cond.op,{eq:'等于',ne:'不等于',contains:'包含',gt:'大于',lt:'小于',truthy:'为真',exists:'存在'},value=>patchWorkflowStep(step.id,item=>{
         if(item.type!=='condition') return
-        const op=value as WorkflowConditionOp
-        item.condition.op=op
-        if(op==='truthy'||op==='exists') delete item.condition.value
-        else if(op==='gt'||op==='lt') item.condition.value=typeof item.condition.value==='number'?item.condition.value:0
-        else item.condition.value=String(item.condition.value??'')
+        item.condition=conditionWithOp(item.condition,value as WorkflowConditionOp)!
       })),
       ...(needsValue?[workflowField('比较值',String(cond.value??''),value=>patchWorkflowStep(step.id,item=>{
         if(item.type!=='condition') return
-        if(item.condition.op==='gt'||item.condition.op==='lt'){const number=Number(value);item.condition.value=value.trim()!==''&&Number.isFinite(number)?number:value}
-        else item.condition.value=value
+        item.condition.value=conditionValue(item.condition.op,value)
       }))]:[])
     ]))
     children.push(h('div',{class:'wf-branch'},[
@@ -492,8 +487,19 @@ function renderWorkflowStep(step:WorkflowStep):any{
       ...((step.else??[]).length?(step.else??[]).map(item=>renderWorkflowStep(item)):[h('small','暂无步骤')])
     ]))
   }else{
+    const whileCond=step.while, needsValue=!!whileCond&&whileCond.op!=='truthy'&&whileCond.op!=='exists'
     children.push(h('div',{class:'wf-row'},[
-      workflowField('循环次数（1–50）',String(step.times),value=>patchWorkflowStep(step.id,item=>{if(item.type==='loop') item.times=Number(value)}),'number')
+      workflowField('循环次数（1–50）',String(step.times),value=>patchWorkflowStep(step.id,item=>{if(item.type==='loop') item.times=Number(value)}),'number'),
+      select('循环条件（可选）',whileCond?.op??'',{'':'不设置（仅按次数）',eq:'等于',ne:'不等于',contains:'包含',gt:'大于',lt:'小于',truthy:'为真',exists:'存在'},value=>patchWorkflowStep(step.id,item=>{
+        if(item.type!=='loop') return
+        const next=conditionWithOp(item.while,value as WorkflowConditionOp|'')
+        if(next) item.while=next
+        else delete item.while
+      }),workflowRunning.value)
+    ]))
+    if(whileCond) children.push(h('div',{class:'wf-row'},[
+      workflowField('条件字段',whileCond.field,value=>patchWorkflowStep(step.id,item=>{if(item.type==='loop'&&item.while) item.while.field=value})),
+      ...(needsValue?[workflowField('比较值',String(whileCond.value??''),value=>patchWorkflowStep(step.id,item=>{if(item.type==='loop'&&item.while) item.while.value=conditionValue(item.while.op,value)}))]:[])
     ]))
     children.push(h('div',{class:'wf-branch'},[
       h('div',{class:'wf-branch-title'},[h('small','循环体'),button('+ 添加循环步骤',()=>addWorkflowStep(step.id,'body'),workflowRunning.value)]),

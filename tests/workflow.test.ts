@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {actionArea,demoWorkflow,runWorkflow,validateWorkflow} from '../src/workflow.ts'
+import {actionArea,conditionValue,conditionWithOp,demoWorkflow,runWorkflow,validateWorkflow} from '../src/workflow.ts'
 
 test('C25-1 顺序执行固定操作与条件判断并按变量单次替换提示词',async()=>{
   const calls:unknown[]=[]
@@ -156,6 +156,24 @@ test('C93-1 点击/输入动作识别区域覆盖与回退',()=>{
   assert.doesNotThrow(()=>validateWorkflow([{id:'c',type:'action',op:'click',args:{text:'按钮',area:[.1,.2,.9,.8]}}]))
   assert.doesNotThrow(()=>validateWorkflow([{id:'i',type:'action',op:'input',args:{text:'hi',area:[.1,.2,.9,.8]}}]))
   assert.throws(()=>validateWorkflow([{id:'c',type:'action',op:'click',args:{text:'按钮',area:'0.1,0.2'}}]),/识别区域需为/)
+})
+
+test('C95-1 循环条件操作切换与比较值解析',()=>{
+  assert.equal(conditionWithOp(undefined,''),undefined)
+  assert.deepEqual(conditionWithOp(undefined,'exists'),{field:'result',op:'exists'})
+  assert.deepEqual(conditionWithOp(undefined,'contains'),{field:'result',op:'contains',value:''})
+  assert.deepEqual(conditionWithOp(undefined,'gt'),{field:'result',op:'gt',value:0})
+  const truthy=conditionWithOp({field:'text',op:'eq',value:'快递'},'truthy')
+  assert.deepEqual(truthy,{field:'text',op:'truthy'})
+  assert.equal('value' in (truthy as object),false)
+  assert.deepEqual(conditionWithOp(truthy,'contains'),{field:'text',op:'contains',value:''})
+  assert.deepEqual(conditionWithOp({field:'text',op:'eq',value:'快递'},'gt'),{field:'text',op:'gt',value:0})
+  assert.deepEqual(conditionWithOp({field:'text',op:'gt',value:5},'lt'),{field:'text',op:'lt',value:5})
+  assert.equal(conditionValue('gt','12'),12)
+  assert.equal(conditionValue('lt','3.5'),3.5)
+  assert.equal(conditionValue('gt',''),'')
+  assert.equal(conditionValue('gt','x'),'x')
+  assert.equal(conditionValue('contains',' 完成 '),' 完成 ')
 })
 
 test('C25-5 适配器失败不重试不继续且控制中断立即生效',async()=>{
