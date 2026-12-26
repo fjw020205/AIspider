@@ -1,12 +1,13 @@
 # AIspider｜T2 + M｜开发第88轮：v1.0.1 标签发布链路真实验证（D50-2）
 
 ## 范围
-- `package.json` 与 `config/release.json` 版本由 `1.0.0` 升到 `1.0.1`（不改业务代码、不改依赖、不改发布脚本逻辑）。
+- `package.json` 与 `config/release.json` 版本由 `1.0.0` 升到 `1.0.1`（不改业务代码、不改依赖）。
 - 提交并推送 `main` 后创建 annotated tag `v1.0.1` 并推送，真实触发 GitHub Actions：`test` 任务（构建 + Node/Python 测试）与 `release` 任务（`npm.cmd run release -- --no-runtime --skip-smoke` → 压缩 `release/AIspider-*` → `gh release create`）。
+- 首次标签运行 `51916294056` 暴露 release 任务失败：干净检出未先构建 `dist`，`tools/release.ts` 先跑 Node 单测导致 `C26-5` 找不到 `dist/main.mjs`（180/181）；按先红测试修正发布检查顺序为「构建 → Node 单测 → Python 单测 → 桌面冒烟」，移动尚未成功发布的 `v1.0.1` 标签到修复提交后重跑。
 - 核对 `v1.0.1` Release 与资产 `AIspider-release.zip`，下载并解压检查包内 `AIspider-1.0.1/` 的启动器、入口、版本说明与测试报告；同步 README/WORK/spec/验证记录/规格索引。
 
 ## 不做
-- 不实现安装包（exe/msi）、代码签名、自动更新；不修改 `v1.0.0` 标签或 Release；不改 `tools/release.ts`、`.github/workflows/ci.yml` 与任何业务源码；不引入新依赖；不发送真实客服消息。
+- 不实现安装包（exe/msi）、代码签名、自动更新；不修改 `v1.0.0` 标签或 Release；不改 `.github/workflows/ci.yml` 与任何业务源码；不引入新依赖；不发送真实客服消息。
 
 ## 验收
 - `package.json` 与 `config/release.json` 版本均为 `1.0.1`；`npm.cmd test`、Python 全量 unittest、`npm.cmd run build`、`npm.cmd run desktop:smoke` 全部通过。
@@ -15,7 +16,8 @@
 - 文档同步后 `npm.cmd run ops:check` 输出 `PASS 7 / SKIP 0`。
 
 ## 欠债
-- 待执行记录。
+- 首次标签运行 `51916294056`：`test` 任务 PASS（构建 + Node 181 + Python 102），`release` 任务在「Build release directory」失败：`Node 单测: 失败 · pass 180 / fail 1`。根因：release 任务只安装依赖未先构建 `dist`，而 `tools/release.ts` 先跑 `npm.cmd test` 再跑 `npm.cmd run build`，`C26-5` 校验 `config/release.json` 登记的 `dist/main.mjs` 等文件不存在。修复中（先红 C26-6 → 调整顺序 → 变异/回归 → 移动未发布标签重跑）。
+- 仍未做：安装包（exe/msi）、代码签名、自动更新、第二台机器验证（D50-1 留最后）。
 
 # AIspider｜T2 + M｜开发第87轮：真实工作台崩溃→重启→核对→继续复验（D43-1，无代码改动）
 

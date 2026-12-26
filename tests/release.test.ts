@@ -5,7 +5,7 @@ import {tmpdir} from 'node:os'
 import {join,dirname} from 'node:path'
 import {spawnSync} from 'node:child_process'
 import {fileURLToPath} from 'node:url'
-import {validateReleaseConfig,launcherScript,releaseNote,testReport,stageRelease} from '../tools/release.ts'
+import {validateReleaseConfig,launcherScript,releaseNote,testReport,stageRelease,releaseSteps} from '../tools/release.ts'
 
 const root=fileURLToPath(new URL('..',import.meta.url))
 
@@ -169,4 +169,11 @@ test('C26-5 真实发布配置与项目清单版本一致且登记文件存在',
   assert.doesNotMatch(launcher,/sk-[A-Za-z0-9]{16,}|app-[A-Za-z0-9]{16,}/)
   assert.match(readFileSync(join(root,'README.md'),'utf8'),/npm\.cmd run release|npm run release/)
   assert.match(readFileSync(join(root,'README.md'),'utf8'),/ops:check/)
+})
+
+test('C26-6 发布检查先构建再跑单测，跳过冒烟时仍保留构建与单测',()=>{
+  assert.deepEqual(releaseSteps(false).map(step=>step.name),['构建','Node 单测','Python 单测','桌面冒烟'])
+  assert.deepEqual(releaseSteps(true).map(step=>step.name),['构建','Node 单测','Python 单测'])
+  assert.equal(releaseSteps(false)[0].command,'npm.cmd run build')
+  assert.equal(releaseSteps(false)[1].command,'npm.cmd test')
 })

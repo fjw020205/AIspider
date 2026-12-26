@@ -234,6 +234,18 @@ function summaryLine(text:string){
   return lines.length?lines.slice(-3).join(' / '):'无输出'
 }
 
+export type ReleaseStep={name:string,command:string}
+
+export function releaseSteps(skipSmoke:boolean):ReleaseStep[]{
+  const steps:ReleaseStep[]=[
+    {name:'构建',command:'npm.cmd run build'},
+    {name:'Node 单测',command:'npm.cmd test'},
+    {name:'Python 单测',command:'.venv\\Scripts\\python.exe -B -m unittest discover -s tests'},
+  ]
+  if(!skipSmoke) steps.push({name:'桌面冒烟',command:'npm.cmd run desktop:smoke'})
+  return steps
+}
+
 function main(){
   const args=process.argv.slice(2)
   const withRuntime=!args.includes('--no-runtime')
@@ -241,32 +253,38 @@ function main(){
   const root=resolve(dirname(fileURLToPath(import.meta.url)),'..')
   const config=validateReleaseConfig(JSON.parse(readFileSync(join(root,'config','release.json'),'utf8')))
   const checks:ReleaseCheck[]=[]
-  const node=runCommand(root,'npm.cmd test')
-  const nodeMatch=node.stdout.match(/# pass (\d+)[\s\S]*?# fail (\d+)/)
-  checks.push({
-    name:'Node 单测',command:'npm.cmd test',
-    ok:node.status===0 && (!nodeMatch || nodeMatch[2]==='0'),
-    summary:nodeMatch?`pass ${nodeMatch[1]} / fail ${nodeMatch[2]}`:summaryLine(node.stdout+node.stderr)
-  })
-  const python=runCommand(root,'.venv\\Scripts\\python.exe -B -m unittest discover -s tests')
-  const pyMatch=(python.stdout+python.stderr).match(/Ran (\d+) tests? in [\d.]+s\s+OK/)
-  checks.push({
-    name:'Python 单测',command:'.venv\\Scripts\\python.exe -B -m unittest discover -s tests',
-    ok:python.status===0 && !!pyMatch,
-    summary:pyMatch?`Ran ${pyMatch[1]} tests OK`:summaryLine(python.stdout+python.stderr)
-  })
-  const build=runCommand(root,'npm.cmd run build')
-  checks.push({name:'构建',command:'npm.cmd run build',ok:build.status===0,summary:`退出 ${build.status}`})
+  for(const step of releaseSteps(skipSmoke)){
+    if(step.name==='构建'){
+      const build=runCommand(root,step.command)
+      checks.push({name:step.name,command:step.command,ok:build.status===0,summary:`退出 ${build.status}`})
+    } else if(step.name==='Node 单测'){
+      const node=runCommand(root,step.command)
+      const nodeMatch=node.stdout.match(/# pass (\d+)[\s\S]*?# fail (\d+)/)
+      checks.push({
+        name:step.name,command:step.command,
+        ok:node.status===0 && (!nodeMatch || nodeMatch[2]==='0'),
+        summary:nodeMatch?`pass ${nodeMatch[1]} / fail ${nodeMatch[2]}`:summaryLine(node.stdout+node.stderr)
+      })
+    } else if(step.name==='Python 单测'){
+      const python=runCommand(root,step.command)
+      const pyMatch=(python.stdout+python.stderr).match(/Ran (\d+) tests? in [\d.]+s\s+OK/)
+      checks.push({
+        name:step.name,command:step.command,
+        ok:python.status===0 && !!pyMatch,
+        summary:pyMatch?`Ran ${pyMatch[1]} tests OK`:summaryLine(python.stdout+python.stderr)
+      })
+    } else {
+      const smoke=runCommand(root,step.command,300000)
+      const passCount=(smoke.stdout.match(/^PASS /gm)??[]).length
+      checks.push({
+        name:step.name,command:step.command,
+        ok:smoke.status===0,
+        summary:smoke.status===0?`PASS ${passCount}`:summaryLine(smoke.stdout+smoke.stderr)
+      })
+    }
+  }
   if(skipSmoke){
     checks.push({name:'桌面冒烟',command:'npm.cmd run desktop:smoke',ok:true,summary:'按 --skip-smoke 跳过'})
-  } else {
-    const smoke=runCommand(root,'npm.cmd run desktop:smoke',300000)
-    const passCount=(smoke.stdout.match(/^PASS /gm)??[]).length
-    checks.push({
-      name:'桌面冒烟',command:'npm.cmd run desktop:smoke',
-      ok:smoke.status===0,
-      summary:smoke.status===0?`PASS ${passCount}`:summaryLine(smoke.stdout+smoke.stderr)
-    })
   }
   const date=today()
   const report=testReport({
