@@ -432,6 +432,17 @@ function renderWorkflowStep(step:WorkflowStep):any{
       item.args=structuredClone(defaults[item.op])
     }),workflowRunning.value))
     children.push(workflowField('保存变量',step.saveAs??'',value=>patchWorkflowStep(step.id,item=>{if(item.type==='action') item.saveAs=value.trim()||undefined})))
+    if(step.op==='read'){
+      const area=args.area
+      const areaText=Array.isArray(area)&&area.length===4?area.join(','):typeof area==='string'?area:''
+      children.push(workflowField('识别区域（x1,y1,x2,y2，可选，留空用默认）',areaText,value=>{
+        const trimmed=value.trim()
+        if(!trimmed){setArg('area',undefined);return}
+        const parts=trimmed.split(/[,，\s]+/).filter(Boolean).map(Number)
+        if(parts.length===4&&parts.every(n=>Number.isFinite(n)&&n>=0&&n<=1)&&parts[0]<parts[2]&&parts[1]<parts[3]) setArg('area',parts)
+        else setArg('area',value)
+      }))
+    }
     if(step.op==='click'){
       children.push(h('div',{class:'wf-row'},[
         workflowField('目标文字',typeof args.text==='string'?args.text:'',value=>setArg('text',value)),

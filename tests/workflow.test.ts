@@ -127,6 +127,27 @@ test('C25-4 非法配置在调用任何适配器前失败',async()=>{
   }
 })
 
+test('C92-1 固定操作识别区域校验：合法通过、非法文本/越界/顺序错误被拒绝',async()=>{
+  const areaError=/识别区域需为 x1,y1,x2,y2（0–1，x1<x2，y1<y2）/
+  assert.doesNotThrow(()=>validateWorkflow(demoWorkflow()))
+  assert.doesNotThrow(()=>validateWorkflow([{id:'r1',type:'action',op:'read',args:{}}]))
+  assert.doesNotThrow(()=>validateWorkflow([{id:'r1',type:'action',op:'read',args:{area:[0,0,1,1]}}]))
+  let seen:unknown
+  await runWorkflow([{id:'r1',type:'action',op:'read',args:{area:[0.1,0.2,0.9,0.8]},saveAs:'text'}],{
+    action:async(_op,args)=>{seen=args.area;return '内容'},
+    model:async()=> 'unused'
+  })
+  assert.deepEqual(seen,[0.1,0.2,0.9,0.8])
+  const badAreas:unknown[]=['0.2,0.22',[0.2,0.22,0.97],[0.2,0.22,0.97,'0.74'],[-0.1,0.22,0.97,0.74],[0.2,0.22,1.1,0.74],[0.5,0.22,0.4,0.74],[0.2,0.8,0.97,0.8],[NaN,0.2,0.9,0.8]]
+  for(const area of badAreas){
+    const steps=[{id:'r1',type:'action',op:'read',args:{area}}]
+    assert.throws(()=>validateWorkflow(steps),areaError)
+    let calls=0
+    await assert.rejects(()=>runWorkflow(steps as never,{action:async()=>{calls++;return ''},model:async()=> 'x'}),areaError)
+    assert.equal(calls,0)
+  }
+})
+
 test('C25-5 适配器失败不重试不继续且控制中断立即生效',async()=>{
   let failedAction=0
   let afterAction=0

@@ -639,6 +639,16 @@ else app.whenReady().then(async()=>{
     if(!['固定操作','条件判断','循环','模型调用'].every(t=>types.includes(t))) return {ok:false,step:'types',types}
     if(![...document.querySelectorAll('.wf-toolbar select')].some(s=>s.querySelector('option[value="demo"]'))||!text().includes('示例：查件流程')) return {ok:false,step:'template'}
     if(![...document.querySelectorAll('.wf-head button')].some(b=>b.textContent==='删除')||![...document.querySelectorAll('.wf-head button')].some(b=>b.textContent==='上移')||![...document.querySelectorAll('.wf-head button')].some(b=>b.textContent==='下移')) return {ok:false,step:'controls'}
+    const areaInput=()=>[...document.querySelectorAll('.wf-field')].find(l=>l.textContent.includes('识别区域'))?.querySelector('input')
+    if(!areaInput()||areaInput().value!=='0.2,0.22,0.97,0.74') return {ok:false,step:'area-init',value:areaInput()?.value}
+    areaInput().value='0.2,0.22'; areaInput().dispatchEvent(new Event('input')); await wait(60)
+    ;[...document.querySelectorAll('button')].find(b=>b.textContent==='离线试运行').click()
+    for(let i=0;i<40&&!text().includes('识别区域需为');i++) await wait(30)
+    if(!text().includes('识别区域需为 x1,y1,x2,y2')) return {ok:false,step:'area-invalid',result:text().slice(-240)}
+    const validArea=areaInput()
+    if(!validArea) return {ok:false,step:'area-missing'}
+    validArea.value='0.1,0.2,0.9,0.8'; validArea.dispatchEvent(new Event('input')); await wait(60)
+    if(areaInput()?.value!=='0.1,0.2,0.9,0.8') return {ok:false,step:'area-valid',value:areaInput()?.value}
     const typeSel=[...document.querySelectorAll('.wf-toolbar label')].find(l=>l.textContent.includes('新增步骤类型'))?.querySelector('select')
     if(!typeSel) return {ok:false,step:'typesel'}
     const before=document.querySelectorAll('.wf-step').length

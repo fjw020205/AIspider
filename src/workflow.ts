@@ -48,6 +48,12 @@ function validateCondition(input:unknown){
   if((op==='gt'||op==='lt')&&(typeof input.value!=='number'||!Number.isFinite(input.value))) throw Error('大小比较需填写数字')
 }
 
+function validateArea(input:unknown){
+  if(!Array.isArray(input)||input.length!==4||input.some(value=>typeof value!=='number'||!Number.isFinite(value)||value<0||value>1)||input[0]>=input[2]||input[1]>=input[3]){
+    throw Error('识别区域需为 x1,y1,x2,y2（0–1，x1<x2，y1<y2）')
+  }
+}
+
 function validateSteps(input:unknown,depth:number,ids:Set<string>){
   if(!Array.isArray(input)) throw Error('步骤列表必须为数组')
   if(depth>MAX_DEPTH) throw Error('流程嵌套过深')
@@ -59,6 +65,7 @@ function validateSteps(input:unknown,depth:number,ids:Set<string>){
     if(raw.type==='action'){
       if(typeof raw.op!=='string'||!ACTION_OPS.includes(raw.op as WorkflowActionOp)) throw Error(`不支持的固定操作：${String(raw.op)}`)
       if(raw.args!==undefined&&!isRecord(raw.args)) throw Error('操作参数必须为对象')
+      if(isRecord(raw.args)&&raw.args.area!==undefined) validateArea(raw.args.area)
       if(raw.saveAs!==undefined&&(typeof raw.saveAs!=='string'||!VARIABLE.test(raw.saveAs))) throw Error('变量名无效')
     }else if(raw.type==='condition'){
       validateCondition(raw.condition)
