@@ -1,5 +1,9 @@
  # AIspider 问题记录
 
+2026-12-26｜开发89（15:11 输入回读不一致一次安全停止，未复现，提交待补）｜15:11 第一次真实按键注入失败时流程自然运行，发送 2 条「人工客服」后机器人回复，第三次输入报「输入回读不一致，未发送」安全暂停，未重发。深究：专用浏览器空闲客服页连续 10 次输入「人工客服」→回读→清空均一致（10/10，0 发送），真实 `desktop.py` 的 `bind`/`layout`/`type` 路径走通并清空（回读 `'人工客服'`、清空 `''`，0 发送）；原事件无法复现，未定位确定根因（可能页面/控件瞬时重置或偶发漏字）。处理：保持回读不一致即停在发送前、不自动重试/不重发，错误信息补充「期望 N 字，回读 M 字」；新增 `test_type_readback_success` 与 `test_type_readback_mismatch_stops`（少字/为空），先红后绿并做变异验证。预防（规则化去向：变成自动检查/测试用例）：回读不一致用例锁定发送前停止与字数诊断；真实页面输入探测确认当前路径 10/10 稳定；若再出现，按新错误字数区分漏字（回读少于期望）与控件重置（回读为空）。
+- 编号：D36-1；状态：观察保留（原事件未复现）
+- 规则化去向：`tests/test_resume.py` 回读不一致用例 + `python/desktop.py` 诊断信息
+
 2026-12-26｜开发88（v1.0.1 标签发布 release 任务失败，提交 d018dc8/4bcd0f5）｜首次标签运行 `51916294056` 的 `test` 通过，但 `release` 任务 `npm.cmd run release -- --no-runtime --skip-smoke` 中 Node 单测 180/181 失败。复现（改名 `dist` 后 `npm.cmd test`）：`C26-5` 校验 `config/release.json` 登记的 `dist/main.mjs` 等文件不存在；根因是 release 任务干净检出未先构建 `dist`，而 `tools/release.ts` 先跑 Node 单测再跑构建。处理：新增 `C26-6` 先红（缺少 `releaseSteps` 导出），导出 `releaseSteps` 并让 `main()` 按「构建 → Node 单测 → Python 单测 → 桌面冒烟」执行；变异把单测调到构建前 `C26-6` 变红后恢复；无 `dist` 下本地 `npm run release -- --no-runtime --skip-smoke` 通过（Node 182 / Python 102）；移动尚未成功发布的 `v1.0.1` 标签重跑，最终运行 `51918205421` 的 test 与 release 均 success。预防（规则化去向：变成自动检查/测试用例）：`C26-6` 锁定发布检查顺序，`C26-5` 继续校验发布登记文件存在；CI release 任务每次真实运行该顺序。
 
 2026-12-26｜开发88（发布说明仍写「当前项目无版本库，未打 tag」，提交 4bcd0f5）｜本地生成 `release/AIspider-1.0.1/RELEASE_NOTE.md` 第 3 行仍为旧文案，与真实 GitHub Release 标签发布矛盾。处理：`C26-2` 新增 `GitHub Release 标签 v1.2.3` 断言先红，`releaseNote` 改为「发布方式：本地生成发布包（未打 tag）或 GitHub Release 标签 v${version}」后转绿；重新生成本地包并移动 `v1.0.1` 标签至 `4bcd0f5` 重跑发布通过。预防（规则化去向：测试用例）：`C26-2` 固定校验版本说明包含版本号、日期、回滚方式、未打 tag 与 GitHub Release 标签文案。

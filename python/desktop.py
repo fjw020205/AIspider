@@ -595,5 +595,6 @@ class DesktopDriver:
                 keyboard.send_keys('{'+ch+'}' if ch in '{}+^%()~' else ch, with_spaces=True, pause=0)
             time.sleep(.15)
             self.guard()
-            check(c.get_value()==text, '输入回读不一致，未发送')
+            actual = c.get_value() or ''
+            check(actual == text, f'输入回读不一致，未发送（期望 {len(text)} 字，回读 {len(actual)} 字）')
         return item

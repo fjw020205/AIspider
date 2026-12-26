@@ -1,5 +1,6 @@
 import sys
 import json
+import re
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -50,6 +51,46 @@ class Resume(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, '输入前页面或输入框已改变'):
                 a.run(dict(action='type', area=[.2, .74, .98, 1], rule={'role': 'Edit'}, text='回复'))
             keys.assert_not_called()
+
+    def type_driver(self):
+        a = self.driver
+        a.host = 'kf.zto.com'
+        a.handle, a.rect, a.guard = 18, (0, 0, 100, 100), Mock()
+        edit = Mock()
+        edit.rectangle.return_value.mid_point.return_value = (50, 50)
+        edit.is_enabled.return_value = True
+        edit.has_keyboard_focus.return_value = True
+        state = {'value': ''}
+        edit.get_value.side_effect = lambda: state['value']
+        a.controls = Mock(return_value=[({'role': 'Edit', 'x': .5, 'y': .5}, edit)])
+        return a, state
+
+    def run_type(self, a, state, value_after):
+        def type_chars(text, **kwargs):
+            if isinstance(value_after, str):
+                state['value'] = value_after
+            else:
+                state['value'] += text
+        with patch.object(d.mouse, 'click'), patch.object(d.keyboard, 'send_keys', side_effect=type_chars), \
+                patch.object(d, 'glide'), patch.object(d, 'check_cursor'), \
+                patch.object(d.gui, 'GetAncestor', return_value=18), patch.object(d.gui, 'WindowFromPoint', return_value=18):
+            return a.run(dict(action='type', area=[.2, .74, .98, 1], rule={'role': 'Edit'}, text='人工客服'))
+
+    def test_type_readback_success(self):
+        a, state = self.type_driver()
+        item = self.run_type(a, state, None)
+        self.assertEqual(item['role'], 'Edit')
+        self.assertEqual(state['value'], '人工客服')
+
+    def test_type_readback_mismatch_stops(self):
+        cases = [
+            ('人工客', '输入回读不一致，未发送（期望 4 字，回读 3 字）'),
+            ('', '输入回读不一致，未发送（期望 4 字，回读 0 字）'),
+        ]
+        for value_after, message in cases:
+            a, state = self.type_driver()
+            with self.assertRaisesRegex(ValueError, re.escape(message)):
+                self.run_type(a, state, value_after)
 
     def setUp(self):
         folder = TemporaryDirectory()

@@ -1,3 +1,30 @@
+# AIspider｜T2 + M｜开发第89轮：D36-1 输入回读不一致深究与诊断（无发送）
+
+## 范围
+- 深究 15:11 真实流程一次「输入回读不一致，未发送」安全停止：在专用浏览器真实客服页做只输入不发送的回读探测（输入「人工客服」→回读→清空，循环 10 次），验证当前页面输入/回读是否稳定。
+- 在输入动作回读不一致的错误信息中补充期望字数与回读字数，便于下次区分字符丢失（回读少于期望）与页面/控件重置（回读为空）。
+- 新增 Python 单测覆盖：输入回读成功继续返回；回读少字时停在发送前并报出期望/回读字数；回读为空时同样停在发送前并报出 0 字。
+- 保持现有安全策略：回读不一致立即抛错、不自动重试输入、不清空重打、不点击发送；同步文档与验证记录。
+
+## 不做
+- 不发送任何真实客服消息；不修改发送/重试/守卫/流程算法；不改 Node、工作台界面与目标配置；不改转接过渡 `clipped` 重试逻辑（真实裁切无法人为制造，继续保留观察）。
+
+## 验收
+- 真实专用浏览器客服页连续 10 次输入「人工客服」均回读一致并成功清空，输入框最终为空，前台保持浏览器，全程 0 发送。
+- 回读不一致（少字或空）时 `type` 动作抛出「输入回读不一致，未发送（期望 N 字，回读 M 字）」且不会点击发送；回读一致时动作正常返回。
+- `npm.cmd test`、Python 全量 unittest、`npm.cmd run build`、`npm.cmd run desktop:smoke` 全部通过。
+
+## 欠债
+- 真实探测（2026-12-26 19:22–19:26，专用浏览器已登录客服页；先 `npm.cmd start -- zhongtong` 只读进入客服，未发任何消息）：
+  - 直接 UIA 探测（`%TEMP%\d36-verify\type_probe.py`）：输入框初始为空，连续 10 次点击输入框→逐字 `send_keys('人工客服')`→回读→`Ctrl+A`+`Backspace` 清空；10/10 回读均为 `'人工客服'` 且清空后均为 `''`，每次前台均为专用浏览器，最终输入框为空，全程 0 发送。
+  - 真实 `python/desktop.py` 路径（`%TEMP%\d36-verify\d36_verify.py`）：`bind` 成功（`kf.zto.com` 前台、地址栏、登录态校验通过）；`layout` 返回 `actions=[0.2571, 0.7205, 0.9859, 0.9570]`；`type(adaptive=True, rule={'role':'Edit'}, text='人工客服')` 返回 `Edit aid=sendText`；唯一输入框回读 `'人工客服'`，清空后 `''`，结束前台仍为专用浏览器，全程 0 发送。
+  - 结论：当前页面输入/回读路径稳定，15:11 的「输入回读不一致，未发送」无法在空闲客服页复现，未定位到确定根因（可能是当时页面/控件瞬时重置或偶发漏字）；现有守卫在回读不一致时停在发送前且不重发，处理正确。
+- 先红：`tests/test_resume.py` 新增 `test_type_readback_success`（通过）与 `test_type_readback_mismatch_stops`（少字/空两种）；执行 `.\venv\Scripts\python.exe -B -m unittest tests.test_resume.Resume.test_type_readback_success tests.test_resume.Resume.test_type_readback_mismatch_stops -v`，退出 1，`AssertionError: "输入回读不一致，未发送（期望\ 4\ 字，回读\ 3\ 字）" does not match "输入回读不一致，未发送"`（`Ran 2 tests, FAILED (failures=1)`）。
+- 绿：`python/desktop.py` 输入回读改为 `actual = c.get_value() or ''` 并报 `输入回读不一致，未发送（期望 {len(text)} 字，回读 {len(actual)} 字）`（仍不发送、不清空重打、不自动重试）；同一命令输出 `Ran 2 tests ... OK`。
+- 变异：把 `check(actual == text, ...)` 临时改为 `check(True or actual == text, ...)`，`test_type_readback_mismatch_stops` 输出 `AssertionError: ValueError not raised`、退出 1；恢复后通过。
+- 全量回归：`npm.cmd test` 182 pass / 0 fail；`.\.venv\Scripts\python.exe -B -m unittest discover -s tests` `Ran 104 tests OK`；`npm.cmd run build` 退出 0；`npm.cmd run desktop:smoke` PASS 19。
+- 未做/保留观察：转接过渡瞬态 `clipped` 重试本次仍未真实触发（需转接过渡恰好发生裁切，不能通过刷屏人为制造）；原 15:11 事件无法复现，保留观察，若再发生新错误会带期望/回读字数以便区分漏字与控件重置。
+
 # AIspider｜T2 + M｜开发第88轮：v1.0.1 标签发布链路真实验证（D50-2）
 
 ## 范围
