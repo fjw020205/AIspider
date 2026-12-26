@@ -533,6 +533,14 @@ test('D33-1 自适应读取：readText 透传额外扫描参数',async()=>{
   assert.equal(args.adaptive,true)
   assert.equal(args.bubbles,true)
 })
+test('发送回读：旧可见行整段滚出且无重叠时按新基线确认',()=>{
+  const current=[{side:'agent' as const,text:'嗨~我是小通，很高兴为您服务'}]
+  const items=[{side:'self' as const,text:'你好，我想查询网点的联系电话'},{side:'agent' as const,text:'亲亲，查询网点号码可点击下方蓝色按钮入口'}]
+  assert.deepEqual(sentBaseline(current,items,'你好，我想查询网点的联系电话'),items.slice(0,1))
+  assert.equal(sameHistory(current,items),false)
+  const overlap=[{side:'self' as const,text:'你好'}]
+  assert.equal(sentBaseline(overlap,[{side:'agent' as const,text:'页面已变化'},{side:'self' as const,text:'你好'}],'你好'),null)
+})
 test('D33-1 自适应 OCR：扫描无文本时按 layout 历史区域识别并保留列坐标',async()=>{
   const calls:any[]=[]
   const driver={async call(action:string,args?:any){

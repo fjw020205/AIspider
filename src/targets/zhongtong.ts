@@ -72,7 +72,8 @@ export function sameHistory(current:Row[],items:Row[]){
   return !!aligned && items.length===aligned.kept
 }
 export function sentBaseline(current:Row[],items:Row[],text:string){
-  const aligned=alignHistory(current,items)
+  let aligned=alignHistory(current,items)
+  if(!aligned && current.length && items.length && !current.some(row=>items.some(item=>sameRow(row,item)))) aligned={dropped:current.length,kept:0}
   if(!aligned) return null
   const added=items.slice(aligned.kept)
   let selfIndex=-1

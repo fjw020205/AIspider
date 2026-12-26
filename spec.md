@@ -1,3 +1,28 @@
+# AIspider｜T2 + M｜开发第85轮：真实转接复验暴露的机器人问候误判与发送回读整段滚出（D36-1/D33-1 真实复验缺陷）
+
+## 范围
+- `src/safety.ts`：`classifyAgent` 调整判定顺序与正则——先验证码/离线/待转接/显式人工标记，再机器人标记（含「小通」「亲亲」等），最后才是通用人工问候（含「很高兴为您服务」）；「嗨~我是小通，很高兴为您服务，请问有什么可以帮您」必须判 `bot`，「您好，很高兴为您服务」仍判 `human`，「客服代表…接起 + 我是人工…」显式人工仍优先判 `human`。
+- `src/targets/zhongtong.ts`：`sentBaseline` 在 `alignHistory` 无法对齐、且旧可见行与新可见行完全无重叠（整段滚出替换）时，允许按全新基线核对发送回读；有任一旧行仍存在时保持原逻辑；`sameHistory` 安全语义不变（仍不允许整段替换）。
+- 先红单测（Node）+ 变异验证 + 全量回归 + 真实转接过渡二次复验（用户现场授权）。
+
+## 不做
+- 不放宽 `sameHistory` 输入前防篡改校验；不改变转人工次数上限 3；不改变敏感/投诉/金额/承诺拦截；不新增真实消息内容；不改 OCR/自适应几何。
+
+## 验收
+- Node 单测：小通问候判 `bot`；通用人工问候仍 `human`；显式人工含机器人词仍 `human`；`sentBaseline` 整段滚出（无重叠）时能确认新我方消息；有重叠但未对齐时不误确认；`sameHistory` 对整段替换仍返回 false。
+- 回归：`npm.cmd test`、Python 全量 unittest、`npm.cmd run build`、`npm.cmd run desktop:smoke`。
+- 变异：恢复旧判定顺序、去掉整段滚出回退，对应测试必须变红。
+- 真实转接过渡二次复验：`auto --calibrated --send --flow --goal=转人工咨询网点电话` 按新逻辑请求人工、观察转接过渡与人工接入/安全停止，不刷屏、失败不重发。
+
+## 欠债
+- 真实首跑发现（14:42，专用浏览器，`auto --calibrated --send --flow --goal=转人工咨询网点电话`）：① 小通问候「嗨~我是小通，很高兴为您服务，请问有什么可以帮您」被判 `human`，流程误以为已接入人工，跳过「人工客服」直接发送咨询；② 发送后旧问候滚出、新我方+客服回复出现，`alignHistory` 无法对齐导致发送回读 15 秒超时，流程安全暂停 manual 且未重复发送（页面确认仅 1 条我方咨询）。已复现为真实缺陷并纳入本轮修复。
+- 先红：`node --test tests/safety.test.ts` → `# tests 6` `# pass 5` `# fail 1`；`node --test --test-name-pattern "发送回读" tests/target.test.ts` → `# tests 1` `# pass 0` `# fail 1`。
+- 实现后定向：safety `# tests 6` `# pass 6` `# fail 0`；target 发送回读 `# tests 1` `# pass 1` `# fail 0`。
+- 变异：① 恢复人工优先顺序 → safety `# pass 5 / # fail 1`；② 去掉整段滚出回退 → 发送回读 `# pass 0 / # fail 1`；均已恢复并复绿。
+- 回归：`npm.cmd test` → `# tests 179` `# pass 179` `# fail 0`；Python `Ran 100 tests OK`；`npm.cmd run build` 退出 0；`npm.cmd run desktop:smoke` PASS 19。
+- 真实转接过渡二次复验（14:46–14:47，专用浏览器，`%TEMP%\d33-verify\run_flow.py`，同一命令）：日志「已发送：人工客服」×3 →「亲，正在为您转接人工，请稍等~」→「会话被客服代表浩宇接起」→「已发送：你好，我想查询网点的联系电话」→「人工客服已接入，已发送咨询内容」→ 收到人工回复「Hi，风里雨里，终于等到您，我是人工很高兴为您效劳~」→「流程结束：done · 已收到人工客服回复（转人工请求 3 次，已确认接入，模型调用 0 次）」；发送回读在旧行滚出场景确认成功，无重复发送；`.\stop.cmd` 关闭专用浏览器 8 进程。
+- 自检：① 规格逐条跑过；② 变异两条均红后恢复；③ 这次没做：转接过渡瞬态 `clipped` 重试本次未实际触发（无裁切发生）、真实非最大化窗口复验、OCR `hint`/`clipped`；顺手加的：无；改到范围外的：无；④ 留债：真实转接过渡瞬态 `clipped` 重试仍未实际触发；真实非最大化窗口复验；OCR 路径无 `hint`/`clipped`；OCR 无 Text 且无 message Group 时仅能过滤菜单建议。
+
 # AIspider｜T2 + M｜开发第84轮：OCR 流程模式页面文字/菜单过滤（D33-1 新留债）
 
 ## 范围

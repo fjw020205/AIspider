@@ -53,6 +53,8 @@ test('客服类型判断：人工、机器人、转接中、验证码、未知',
   assert.equal(classifyAgent('请提供验证码'), 'verify')
   assert.equal(classifyAgent('很抱歉，现在是非人工时间，暂时无法帮您接通人工客服\n（人工服务时间：8:30-21:00）'), 'offline')
   assert.equal(classifyAgent('今天天气不错'), 'unknown')
+  assert.equal(classifyAgent('嗨~我是小通，很高兴为您服务，请问有什么可以帮您'), 'bot')
+  assert.equal(classifyAgent('客服代表小安接起\n亲亲您好，我是人工客服为您服务'), 'human')
 })
 
 test('异常分类：页面、登录、网络、识别与人工接管给出对应建议', () => {
