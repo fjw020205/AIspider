@@ -50,7 +50,7 @@ test('读取调用记录容错、倒序限量、旧记录补齐费用并脱敏',
   setModelLog(target)
   t.after(()=>{setModelLog(undefined);rmSync(root,{recursive:true,force:true})})
   const monitor=readModelCalls()
-  assert.deepEqual(monitor.summary,{total:3,ok:1,blocked:1,error:1,tokens:300,inputTokens:0,outputTokens:0,cost:0.0003,avgDurationMs:173})
+  assert.deepEqual(monitor.summary,{total:3,ok:1,blocked:1,error:1,tokens:300,inputTokens:0,outputTokens:0,cachedInputTokens:0,reasoningOutputTokens:0,cost:0.0003,avgDurationMs:173})
   assert.equal(monitor.rows.length,3)
   assert.equal(monitor.rows[0].status,'error')
   assert.equal(monitor.rows[0].error,'超时')
@@ -63,7 +63,7 @@ test('读取调用记录容错、倒序限量、旧记录补齐费用并脱敏',
   assert.ok(!monitor.rows[2].output?.includes('13800138000'))
   assert.equal(readModelCalls(undefined,2).rows.length,2)
   setModelLog(join(root,'missing.jsonl'))
-  assert.deepEqual(readModelCalls(),{rows:[],summary:{total:0,ok:0,blocked:0,error:0,tokens:0,inputTokens:0,outputTokens:0,cost:0,avgDurationMs:0}})
+  assert.deepEqual(readModelCalls(),{rows:[],summary:{total:0,ok:0,blocked:0,error:0,tokens:0,inputTokens:0,outputTokens:0,cachedInputTokens:0,reasoningOutputTokens:0,cost:0,avgDurationMs:0}})
 })
 
 test('配置缺失的错误原因写入调用记录', async t => {

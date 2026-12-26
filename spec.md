@@ -1,3 +1,30 @@
+# AIspider｜T2 + M｜开发第91轮：D44-1 缓存/推理 Token 分项与费用口径标注
+
+## 范围
+- 解析模型响应中的缓存输入 Token（`prompt_tokens_details.cached_tokens` 或 `prompt_cache_hit_tokens`）与推理输出 Token（`completion_tokens_details.reasoning_tokens` 或 `reasoning_tokens`），只接受非负安全整数；若超过对应输入/输出 Token 则忽略该分项。
+- 调用记录新增 `cachedInputTokens`、`reasoningOutputTokens`（仅有值时写入），读回时兼容旧记录；汇总统计新增对应合计；界面监控在存在分项时显示「缓存命中 / 推理」。
+- 费用估算支持可选缓存输入单价 `DIFY_CACHED_INPUT_PRICE_PER_MILLION` / `DEEPSEEK_CACHED_INPUT_PRICE_PER_MILLION`；未配置时缓存输入按普通输入单价计，推理 Token 属于输出 Token 不重复计费，总单价与旧算法一致。
+- 导出 CSV 增加「输入缓存Token」「输出推理Token」「计费口径」列，计费口径固定为「估算（非账单）」；README 同步限制说明。
+- 同步 spec/验证记录/problem/README/WORK/docs 规格索引。
+
+## 不做
+- 不接入厂商账单接口、不声称与账单对账一致；不自动删除导出文件；不修改模型请求内容、提示词、输出拦截、发送策略与既有记录格式必需字段；不改变旧记录费用计算结果。
+
+## 验收
+- 单元测试：新增缓存/推理分项解析（DeepSeek、Dify 两种字段命名）、非法/超限分项忽略、缓存单价配置与默认回退、旧记录兼容与汇总、CSV 新表头与计费口径。
+- 既有 `tests/model-maintenance.test.ts` 等用例按新表头更新并通过；界面冒烟检查包含分项汇总与行展示，`npm.cmd run desktop:smoke` 通过。
+- 全量 `npm.cmd test`、Python unittest、`npm.cmd run build` 全部通过。
+
+## 欠债
+- 先红：实现前新增 `tests/model-usage.test.ts` 的 C91-1/C91-2/C91-3 与更新后的 `tests/model-maintenance.test.ts` C69-2 均失败（调用记录无缓存/推理分项字段、汇总无对应合计、缓存单价不生效、CSV 表头缺少新列）；其中 C91-3 初版漏写回调参数 `t`，为测试脚本问题已修正。
+- 实现：`src/dify.ts` 新增 `usageToken` 并在 `tokenUsage` 解析 `prompt_tokens_details.cached_tokens`/`prompt_cache_hit_tokens` 与 `completion_tokens_details.reasoning_tokens`/`reasoning_tokens`，只接受非负安全整数且在超过对应输入/输出 Token 时忽略；`checkModel`、`workflowModel`、`conversation` 三处调用记录均写入 `cachedInputTokens`/`reasoningOutputTokens`（含错误记录）。
+- `src/modelLog.ts`：记录结构、读回解析、汇总新增 `cachedInputTokens`/`reasoningOutputTokens`（旧记录缺省为 0）；`estimateCallCost` 新增可选第 6 参数 `cachedInputTokens`，按 `(输入-缓存)*输入单价 + 缓存*缓存单价 + 输出*输出单价` 计算，缓存单价读取 `<SERVICE>_CACHED_INPUT_PRICE_PER_MILLION`，未配置或非法时回退输入单价，推理 Token 属于输出 Token 不重复计费；`estimateCost` 与旧记录费用口径不变。
+- 导出 CSV 表头新增 `输入缓存Token`、`输出推理Token`、`计费口径` 三列，计费口径固定写「估算（非账单）」，旧记录分项留空；`desktop/ui.ts` 在存在缓存/推理分项时，监控汇总与调用行追加 `缓存命中 N / 推理 M`，无分项时不显示；`desktop/main.ts` 冒烟种子记录补充 `cachedInputTokens:200`、`reasoningOutputTokens:50`，断言汇总（缓存 200/推理 50）、界面出现两处「缓存命中 200 / 推理 50」且脱敏保持。
+- 定向绿：`tests/model-usage.test.ts` C91-1（DeepSeek 两种字段与 Dify 元数据 usage、非法 50>10 与 9>5 分项忽略、汇总 52/13）、C91-2（缓存单价 0.00028/0、非法 -1 回退、缓存 200 超额夹到输入 100、无拆分按总价、Dify 0.00011）、C91-3（旧记录兼容、汇总 30/6、CSV 新表头/列值/3 行「估算（非账单）」）通过；`tests/model-maintenance.test.ts` 与 `tests/model-monitor.test.ts`（汇总期望补新字段）通过。
+- 变异：临时把 `src/modelLog.ts` 缓存单价改为 `const cachedPrice=inputPrice`，`node --test tests/model-usage.test.ts` 退出 1，`C91-2` 报 `expected: 0.00028`、`actual: 0.00032`；恢复后通过。
+- 全量回归：`npm.cmd test` `# tests 187 # pass 187 # fail 0`；`.\.venv\Scripts\python.exe -B -m unittest discover -s tests` `Ran 104 tests OK`；`npm.cmd run build` 退出 0；`npm.cmd run desktop:smoke` PASS 20（期间修正冒烟旧行文本断言与正则转义导致的脚本失败，最终复跑通过）。
+- 未做/保留：未接厂商账单接口，费用仍为估算且以「估算（非账单）」标注，不对账；Dify 只返回总量时仍按总量与总单价估算；导出文件不自动删除（均留 D44-1 其余欠债）。
+
 # AIspider｜T2 + M｜开发第90轮：D38-1 运行日志与最近实时画面跨重启恢复
 
 ## 范围

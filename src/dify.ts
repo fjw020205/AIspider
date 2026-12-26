@@ -12,13 +12,23 @@ export async function post(base:string, key:string, path:string, payload:object)
 
 class OutputError extends Error {}
 
+function usageToken(value:unknown){
+  return Number.isSafeInteger(value)&&(value as number)>=0?value as number:undefined
+}
+
 function tokenUsage(dify:boolean,data:any){
   const usage=dify?(data?.metadata?.usage??data?.usage):data?.usage
   const rawTotal=dify?(data?.data?.total_tokens??usage?.total_tokens):usage?.total_tokens
+  const inputTokens=Number.isSafeInteger(usage?.prompt_tokens)?usage.prompt_tokens as number:undefined
+  const outputTokens=Number.isSafeInteger(usage?.completion_tokens)?usage.completion_tokens as number:undefined
+  const cached=usageToken(usage?.prompt_tokens_details?.cached_tokens)??usageToken(usage?.prompt_cache_hit_tokens)
+  const reasoning=usageToken(usage?.completion_tokens_details?.reasoning_tokens)??usageToken(usage?.reasoning_tokens)
   return {
     tokens:Number.isSafeInteger(rawTotal)?rawTotal as number:undefined,
-    inputTokens:Number.isSafeInteger(usage?.prompt_tokens)?usage.prompt_tokens as number:undefined,
-    outputTokens:Number.isSafeInteger(usage?.completion_tokens)?usage.completion_tokens as number:undefined
+    inputTokens,
+    outputTokens,
+    cachedInputTokens:cached!==undefined&&(inputTokens===undefined||cached<=inputTokens)?cached:undefined,
+    reasoningOutputTokens:reasoning!==undefined&&(outputTokens===undefined||reasoning<=outputTokens)?reasoning:undefined
   }
 }
 
@@ -51,6 +61,8 @@ export async function checkModel(name:string,providedKey?:string,onSuccess?:()=>
   let tokens:number|undefined
   let inputTokens:number|undefined
   let outputTokens:number|undefined
+  let cachedInputTokens:number|undefined
+  let reasoningOutputTokens:number|undefined
   try {
     const data= dify ? await post('https://api.dify.ai/v1',key,'/workflows/run',{
       inputs:{kefuinput:sample},user:'aispider-test',response_mode:'blocking'
@@ -63,9 +75,10 @@ export async function checkModel(name:string,providedKey?:string,onSuccess?:()=>
     const issue=outputIssue(output)
     const usage=tokenUsage(dify,data)
     tokens=usage.tokens; inputTokens=usage.inputTokens; outputTokens=usage.outputTokens
+    cachedInputTokens=usage.cachedInputTokens; reasoningOutputTokens=usage.reasoningOutputTokens
     writeModelLog({service:name,operation:'check',appType:dify?'workflow':'chat',endpoint,input:sample,
       output:typeof output==='string'?output:undefined,durationMs:Date.now()-start,tokens,inputTokens,outputTokens,
-      status:issue?'blocked':'ok',issue:issue||undefined})
+      cachedInputTokens,reasoningOutputTokens,status:issue?'blocked':'ok',issue:issue||undefined})
     return ['成功（连接）',onSuccess?.(),issue?`输出已拦截：${issue}`:'输出校验通过',
       `${Date.now()-start} ms`,typeof output==='string'?`输出 ${output.length} 字符`:'',
       tokens!==undefined?`${tokens} token`:'用量未返回'].filter(Boolean).join(' · ')
@@ -73,7 +86,7 @@ export async function checkModel(name:string,providedKey?:string,onSuccess?:()=>
     const reason=failureReason(e)
     writeModelLog({service:name,operation:'check',appType:dify?'workflow':'chat',endpoint,input:sample,
       output:typeof output==='string'?output:undefined,durationMs:Date.now()-start,tokens,inputTokens,outputTokens,
-      status:'error',error:reason})
+      cachedInputTokens,reasoningOutputTokens,status:'error',error:reason})
     return `失败 · ${reason} · ${Date.now()-start} ms`
   }
 }
@@ -92,10 +105,13 @@ export async function workflowModel(prompt:string,service:'Dify'|'DeepSeek',prov
   let tokens:number|undefined
   let inputTokens:number|undefined
   let outputTokens:number|undefined
+  let cachedInputTokens:number|undefined
+  let reasoningOutputTokens:number|undefined
   let logged=false
   const record=(status:'ok'|'blocked'|'error',extra:{issue?:string;error?:string}={})=>{
     writeModelLog({service,operation:'workflow',appType:dify?'workflow':'chat',endpoint,input:prompt,
-      output:typeof output==='string'?output:undefined,durationMs:Date.now()-start,tokens,inputTokens,outputTokens,status,...extra})
+      output:typeof output==='string'?output:undefined,durationMs:Date.now()-start,tokens,inputTokens,outputTokens,
+      cachedInputTokens,reasoningOutputTokens,status,...extra})
     logged=true
   }
   try{
@@ -109,6 +125,7 @@ export async function workflowModel(prompt:string,service:'Dify'|'DeepSeek',prov
     output=dify?workflowOutput(data):message.content
     const usage=tokenUsage(dify,data)
     tokens=usage.tokens; inputTokens=usage.inputTokens; outputTokens=usage.outputTokens
+    cachedInputTokens=usage.cachedInputTokens; reasoningOutputTokens=usage.reasoningOutputTokens
     const issue=outputIssue(output)
     if(issue){
       record('blocked',{issue})
@@ -155,10 +172,13 @@ export function conversation(){
     let tokens:number|undefined
     let inputTokens:number|undefined
     let outputTokens:number|undefined
+    let cachedInputTokens:number|undefined
+    let reasoningOutputTokens:number|undefined
     let logged=false
     const record=(status:'ok'|'blocked'|'error',extra:{issue?:string;error?:string}={})=>{
       writeModelLog({service:'Dify',operation:'reply',appType:type,endpoint,input:query,
-        output:typeof output==='string'?output:undefined,durationMs:Date.now()-start,tokens,inputTokens,outputTokens,status,...extra})
+        output:typeof output==='string'?output:undefined,durationMs:Date.now()-start,tokens,inputTokens,outputTokens,
+        cachedInputTokens,reasoningOutputTokens,status,...extra})
       logged=true
     }
     try {
@@ -171,6 +191,7 @@ export function conversation(){
       output=raw
       const usage=tokenUsage(true,data)
       tokens=usage.tokens; inputTokens=usage.inputTokens; outputTokens=usage.outputTokens
+      cachedInputTokens=usage.cachedInputTokens; reasoningOutputTokens=usage.reasoningOutputTokens
       const issue=outputIssue(raw)
       if(issue){
         record('blocked',{issue})

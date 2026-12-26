@@ -30,16 +30,20 @@ export function sanitizeCallText(text:string){
     .slice(0,MAX_TEXT)
 }
 
-function pricePerMillion(service:string,kind:'INPUT'|'OUTPUT'|'',env:NodeJS.ProcessEnv){
-  const upper=service.toUpperCase()
-  const keys=kind?[`${upper}_${kind}_PRICE_PER_MILLION`,`${upper}_PRICE_PER_MILLION`]:[`${upper}_PRICE_PER_MILLION`]
+function customPrice(keys:string[],env:NodeJS.ProcessEnv){
   for(const key of keys){
     const custom=env[key]?.trim()
     if(!custom) continue
     const parsed=Number(custom)
     if(Number.isFinite(parsed)&&parsed>=0) return parsed
   }
-  return DEFAULT_PRICES[service]??0
+  return undefined
+}
+
+function pricePerMillion(service:string,kind:'INPUT'|'OUTPUT'|'',env:NodeJS.ProcessEnv){
+  const upper=service.toUpperCase()
+  const keys=kind?[`${upper}_${kind}_PRICE_PER_MILLION`,`${upper}_PRICE_PER_MILLION`]:[`${upper}_PRICE_PER_MILLION`]
+  return customPrice(keys,env)??DEFAULT_PRICES[service]??0
 }
 
 export function estimateCost(service:string,tokens?:number,env:NodeJS.ProcessEnv=process.env){
@@ -47,9 +51,13 @@ export function estimateCost(service:string,tokens?:number,env:NodeJS.ProcessEnv
   return Number(((tokens*pricePerMillion(service,'',env))/1_000_000).toFixed(6))
 }
 
-export function estimateCallCost(service:string,tokens?:number,inputTokens?:number,outputTokens?:number,env:NodeJS.ProcessEnv=process.env){
+export function estimateCallCost(service:string,tokens?:number,inputTokens?:number,outputTokens?:number,env:NodeJS.ProcessEnv=process.env,cachedInputTokens?:number){
   if(typeof inputTokens==='number'&&Number.isFinite(inputTokens)&&inputTokens>=0&&typeof outputTokens==='number'&&Number.isFinite(outputTokens)&&outputTokens>=0){
-    const cost=(inputTokens*pricePerMillion(service,'INPUT',env)+outputTokens*pricePerMillion(service,'OUTPUT',env))/1_000_000
+    const cachedInput=usageCount(cachedInputTokens)
+    const cached=cachedInput===undefined?0:Math.min(cachedInput,inputTokens)
+    const inputPrice=pricePerMillion(service,'INPUT',env)
+    const cachedPrice=customPrice([`${service.toUpperCase()}_CACHED_INPUT_PRICE_PER_MILLION`],env)??inputPrice
+    const cost=((inputTokens-cached)*inputPrice+cached*cachedPrice+outputTokens*pricePerMillion(service,'OUTPUT',env))/1_000_000
     return Number(cost.toFixed(6))
   }
   return estimateCost(service,tokens,env)
@@ -57,6 +65,10 @@ export function estimateCallCost(service:string,tokens?:number,inputTokens?:numb
 
 function tokenCount(value:unknown){
   return Number.isSafeInteger(value)&&(value as number)>0?value as number:undefined
+}
+
+function usageCount(value:unknown){
+  return Number.isSafeInteger(value)&&(value as number)>=0?value as number:undefined
 }
 
 export function writeModelLog(entry:{
@@ -70,6 +82,8 @@ export function writeModelLog(entry:{
   tokens?:number
   inputTokens?:number
   outputTokens?:number
+  cachedInputTokens?:number
+  reasoningOutputTokens?:number
   status:'ok'|'blocked'|'error'
   issue?:string
   error?:string
@@ -78,15 +92,20 @@ export function writeModelLog(entry:{
   try {
     mkdirSync(dirname(target),{recursive:true})
     const inputTokens=tokenCount(entry.inputTokens), outputTokens=tokenCount(entry.outputTokens)
+    const cachedRaw=usageCount(entry.cachedInputTokens), reasoningRaw=usageCount(entry.reasoningOutputTokens)
+    const cachedInputTokens=cachedRaw!==undefined&&(inputTokens===undefined||cachedRaw<=inputTokens)?cachedRaw:undefined
+    const reasoningOutputTokens=reasoningRaw!==undefined&&(outputTokens===undefined||reasoningRaw<=outputTokens)?reasoningRaw:undefined
     const row={
       at:new Date().toISOString(),
       ...entry,
       ...(inputTokens!==undefined?{inputTokens}:{}),
       ...(outputTokens!==undefined?{outputTokens}:{}),
+      ...(cachedInputTokens!==undefined?{cachedInputTokens}:{}),
+      ...(reasoningOutputTokens!==undefined?{reasoningOutputTokens}:{}),
       input:sanitizeCallText(entry.input),
       output:entry.output===undefined?undefined:sanitizeCallText(entry.output),
       error:entry.error===undefined?undefined:sanitizeCallText(entry.error),
-      cost:estimateCallCost(entry.service,entry.tokens,inputTokens,outputTokens),
+      cost:estimateCallCost(entry.service,entry.tokens,inputTokens,outputTokens,process.env,cachedInputTokens),
       currency:'CNY'
     }
     appendFileSync(target,JSON.stringify(row)+'\n','utf8')
@@ -107,6 +126,8 @@ export type ModelCallRow={
   tokens?:number
   inputTokens?:number
   outputTokens?:number
+  cachedInputTokens?:number
+  reasoningOutputTokens?:number
   cost:number
   currency:string
   status:string
@@ -122,18 +143,24 @@ export type ModelCallSummary={
   tokens:number
   inputTokens:number
   outputTokens:number
+  cachedInputTokens:number
+  reasoningOutputTokens:number
   cost:number
   avgDurationMs:number
 }
 
-const emptySummary=():ModelCallSummary=>({total:0,ok:0,blocked:0,error:0,tokens:0,inputTokens:0,outputTokens:0,cost:0,avgDurationMs:0})
+const emptySummary=():ModelCallSummary=>({total:0,ok:0,blocked:0,error:0,tokens:0,inputTokens:0,outputTokens:0,cachedInputTokens:0,reasoningOutputTokens:0,cost:0,avgDurationMs:0})
 
 function parseRow(raw:any,seq:number){
   if(!raw||typeof raw!=='object'||Array.isArray(raw)||typeof raw.service!=='string'||typeof raw.status!=='string') return undefined
   const tokens=tokenCount(raw.tokens)
   const inputTokens=tokenCount(raw.inputTokens)
   const outputTokens=tokenCount(raw.outputTokens)
-  const cost=typeof raw.cost==='number'&&Number.isFinite(raw.cost)&&raw.cost>=0?raw.cost:estimateCallCost(raw.service,tokens,inputTokens,outputTokens)
+  const cachedRaw=usageCount(raw.cachedInputTokens)
+  const reasoningRaw=usageCount(raw.reasoningOutputTokens)
+  const cachedInputTokens=cachedRaw!==undefined&&(inputTokens===undefined||cachedRaw<=inputTokens)?cachedRaw:undefined
+  const reasoningOutputTokens=reasoningRaw!==undefined&&(outputTokens===undefined||reasoningRaw<=outputTokens)?reasoningRaw:undefined
+  const cost=typeof raw.cost==='number'&&Number.isFinite(raw.cost)&&raw.cost>=0?raw.cost:estimateCallCost(raw.service,tokens,inputTokens,outputTokens,process.env,cachedInputTokens)
   const row:ModelCallRow & {seq:number}={
     at:typeof raw.at==='string'?raw.at:'',
     service:raw.service,
@@ -151,6 +178,8 @@ function parseRow(raw:any,seq:number){
   if(tokens!==undefined) row.tokens=tokens
   if(inputTokens!==undefined) row.inputTokens=inputTokens
   if(outputTokens!==undefined) row.outputTokens=outputTokens
+  if(cachedInputTokens!==undefined) row.cachedInputTokens=cachedInputTokens
+  if(reasoningOutputTokens!==undefined) row.reasoningOutputTokens=reasoningOutputTokens
   if(typeof raw.issue==='string') row.issue=raw.issue
   if(typeof raw.error==='string') row.error=sanitizeCallText(raw.error)
   return row
@@ -179,6 +208,8 @@ function collect(path:string){
     summary.tokens+=row.tokens??0
     summary.inputTokens+=row.inputTokens??0
     summary.outputTokens+=row.outputTokens??0
+    summary.cachedInputTokens+=row.cachedInputTokens??0
+    summary.reasoningOutputTokens+=row.reasoningOutputTokens??0
     summary.cost+=row.cost
     duration+=row.durationMs
   }
@@ -212,14 +243,16 @@ export function exportModelCalls(file?:string,dest?:string){
   const stamp=`${now.getFullYear()}${pad(now.getMonth()+1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`
   const out=dest??join(dirname(path),'exports',`model-calls-${stamp}.csv`)
   mkdirSync(dirname(out),{recursive:true})
-  const lines=[['时间','服务','操作','应用类型','端点','状态','耗时ms','Token','输入Token','输出Token','费用','币种','输入','输出','拦截或错误原因'].map(csvCell).join(',')]
+  const lines=[['时间','服务','操作','应用类型','端点','状态','耗时ms','Token','输入Token','输出Token','输入缓存Token','输出推理Token','费用','币种','计费口径','输入','输出','拦截或错误原因'].map(csvCell).join(',')]
   for(const row of rows){
     lines.push([
       row.at,row.service,row.operation,row.appType??'',row.endpoint,row.status,String(row.durationMs),
       row.tokens===undefined?'':String(row.tokens),
       row.inputTokens===undefined?'':String(row.inputTokens),
       row.outputTokens===undefined?'':String(row.outputTokens),
-      String(row.cost),row.currency,row.input,row.output??'',row.issue??row.error??''
+      row.cachedInputTokens===undefined?'':String(row.cachedInputTokens),
+      row.reasoningOutputTokens===undefined?'':String(row.reasoningOutputTokens),
+      String(row.cost),row.currency,'估算（非账单）',row.input,row.output??'',row.issue??row.error??''
     ].map(csvCell).join(','))
   }
   writeFileSync(out,'\uFEFF'+lines.join('\r\n')+'\r\n','utf8')

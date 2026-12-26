@@ -67,7 +67,7 @@ test('C69-2 导出 CSV 含表头、转义与脱敏且默认落在 exports 目录
   assert.equal(result.rows,2)
   const csv=readFileSync(dest,'utf8')
   assert.equal(csv.charCodeAt(0),0xFEFF)
-  assert.ok(csv.includes('时间,服务,操作,应用类型,端点,状态,耗时ms,Token,输入Token,输出Token,费用,币种,输入,输出,拦截或错误原因'))
+  assert.ok(csv.includes('时间,服务,操作,应用类型,端点,状态,耗时ms,Token,输入Token,输出Token,输入缓存Token,输出推理Token,费用,币种,计费口径,输入,输出,拦截或错误原因'))
   assert.ok(csv.includes('"你好，""客服""，单号：[已脱敏]"'))
   assert.ok(csv.includes('"第一行\n第二行"'))
   assert.ok(csv.includes('连接测试 [手机号]'))

@@ -59,7 +59,7 @@ async function refreshHistory(){
   } catch {/* 历史暂不可用，不阻断主流程 */}
 }
 const modelCalls=shallowRef<{rows:ModelCallRow[],summary:ModelCallSummary}>({
-  rows:[],summary:{total:0,ok:0,blocked:0,error:0,tokens:0,inputTokens:0,outputTokens:0,cost:0,avgDurationMs:0}
+  rows:[],summary:{total:0,ok:0,blocked:0,error:0,tokens:0,inputTokens:0,outputTokens:0,cachedInputTokens:0,reasoningOutputTokens:0,cost:0,avgDurationMs:0}
 })
 async function refreshModelCalls(){
   try {modelCalls.value=await api.modelCalls()} catch {/* 监控暂不可用，不阻断主流程 */}
@@ -737,7 +737,7 @@ createApp({setup(){
           h('div',{class:'metric ok'},`成功 ${mcSummary.ok}`),
           h('div',{class:'metric blocked'},`拦截 ${mcSummary.blocked}`),
           h('div',{class:'metric error'},`错误 ${mcSummary.error}`),
-          h('div',{class:'metric tokens'},`Token ${mcSummary.tokens} · 输入 ${mcSummary.inputTokens} / 输出 ${mcSummary.outputTokens}`),
+          h('div',{class:'metric tokens'},`Token ${mcSummary.tokens} · 输入 ${mcSummary.inputTokens} / 输出 ${mcSummary.outputTokens}${mcSummary.cachedInputTokens||mcSummary.reasoningOutputTokens?` · 缓存命中 ${mcSummary.cachedInputTokens} / 推理 ${mcSummary.reasoningOutputTokens}`:''}`),
           h('div',{class:'metric cost'},`估算费用 ¥${mcSummary.cost.toFixed(4)}`),
           h('div',{class:'metric duration'},`平均耗时 ${mcSummary.avgDurationMs} ms`)
         ]),
@@ -751,7 +751,7 @@ createApp({setup(){
             h('div',{class:'monitor-kind'},`${modelTime(row.at)} · ${row.service} · ${row.operation}`),
             h('div',{class:`monitor-badge ${row.status}`},modelStatus[row.status]??row.status)
           ]),
-          h('div',{class:'monitor-meta'},`${row.durationMs} ms${row.inputTokens!==undefined&&row.outputTokens!==undefined?` · 输入 ${row.inputTokens} / 输出 ${row.outputTokens} Token`:row.tokens!==undefined?' · '+row.tokens+' Token':''} · ¥${row.cost.toFixed(4)}`),
+          h('div',{class:'monitor-meta'},`${row.durationMs} ms${row.inputTokens!==undefined&&row.outputTokens!==undefined?` · 输入 ${row.inputTokens} / 输出 ${row.outputTokens} Token`:row.tokens!==undefined?' · '+row.tokens+' Token':''}${row.cachedInputTokens||row.reasoningOutputTokens?` · 缓存命中 ${row.cachedInputTokens??0} / 推理 ${row.reasoningOutputTokens??0}`:''} · ¥${row.cost.toFixed(4)}`),
           h('div',{class:'monitor-input'},row.input),
           row.issue||row.error?h('div',{class:'monitor-issue'},row.issue??row.error):null
         ]))):h('div',{class:'monitor-empty'},'暂无调用记录')

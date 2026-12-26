@@ -1,5 +1,9 @@
  # AIspider 问题记录
 
+2026-12-26｜开发91（D44-1 费用估算无缓存/推理分项且口径不清，提交待补）｜模型调用记录只有输入/输出 Token 与单一估算费用，DeepSeek/Dify 返回的缓存命中 Token、推理 Token 被丢弃，无法判断费用构成，导出与界面也未说明是估算。原因：`tokenUsage` 仅读取 `prompt_tokens`/`completion_tokens`/`total_tokens`；`ModelCallRow`/汇总/CSV 无分项字段；`estimateCallCost` 不区分缓存输入单价。处理：`dify.ts` 解析 `prompt_tokens_details.cached_tokens`/`prompt_cache_hit_tokens` 与 `completion_tokens_details.reasoning_tokens`/`reasoning_tokens`，非法或超限分项忽略；`modelLog.ts` 三处链路记录、旧记录兼容解析、汇总与 CSV 新增 `输入缓存Token`/`输出推理Token`/`计费口径（估算（非账单））`；`estimateCallCost` 支持 `*_CACHED_INPUT_PRICE_PER_MILLION`（未配置回退输入价），推理不重复计费；界面显示缓存/推理分项。验证：C91-1/2/3 先红后绿；变异禁用缓存单价 C91-2 报 `expected 0.00028 actual 0.00032`；冒烟种子缓存 200/推理 50 且汇总与两处文本通过，PASS 20；全量 Node 187 / Python 104 / build 0。预防（规则化去向：测试用例 + 冒烟检查）：`tests/model-usage.test.ts` 锁定分项解析、超限忽略、缓存单价与 CSV 口径；`desktop/main.ts` 冒烟锁定汇总与界面展示；后续新增用量字段须同步解析校验、汇总、CSV 与冒烟。
+- 编号：D44-1（费用分项子项）；状态：已完成；剩余：账单对账未做、导出不自动删除
+- 规则化去向：`tests/model-usage.test.ts` + `desktop/main.ts` 冒烟模型监控断言
+
 2026-12-26｜开发90（运行日志与实时画面重启后丢失，提交 6c5bd29）｜工作台重启只能从任务历史恢复阶段/步骤/对话/结果，运行日志全文与实时画面仍为内存瞬态（D38-1 留债）。原因：`desktop/ui.ts` 的 `logs`/`frame` 只在渲染进程内存，未持久化；大截图 base64 每次日志变动重写会阻塞且可能超 localStorage 配额。处理：新增 `src/viewSnapshot.ts` 纯序列化/解析，日志与画面分键保存（日志最多 80 条、图片 base64 上限 1,500,000 字符、严格校验 target/结构/候选方向）；`ui.ts` 启动读取保存键并在 `choose()` 后按 target 恢复，`watch([target,logs])`/`watch([target,frame])` 分键写入，切换业务清空并保存新业务初始状态，清空历史清除视图；文案改为「仅留在本机（不上传）」。验证：C90-1/C90-2 先红后绿；Electron 冒烟 `wc.reload()` 后恢复日志与画面/2 标记/候选核对计数，切换记事本清除旧视图，`PASS 20`；变异关闭日志恢复时冒烟失败 `重启日志与画面恢复检查失败 {"step":"restore"}`，恢复后通过；全量 Node 184 / Python 104 / build 0。预防（规则化去向：测试用例 + 冒烟检查）：`tests/view-snapshot.test.ts` 锁定上限/target/坏数据/超限拒绝；`desktop/main.ts` 冒烟锁定保存→reload 恢复→切换业务清除→清空历史清除；后续新增视图字段必须同步更新解析校验与上限。
 - 编号：D38-1；状态：已完成（开发90，页面 reload 真实恢复；整进程重启未单独复验）
 - 规则化去向：`tests/view-snapshot.test.ts` + `desktop/main.ts` 冒烟恢复检查

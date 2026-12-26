@@ -75,7 +75,7 @@ if(smoke){
   setModelLog(smokeCalls)
   writeFileSync(smokeCalls,[
     {at:'2026-12-22T11:00:00.000Z',service:'Dify',operation:'check',appType:'workflow',endpoint:'https://api.dify.ai/v1/workflows/run',
-      input:'订单号：SF1234567890 手机号：13800138000',output:'OK',durationMs:120,tokens:1000,inputTokens:700,outputTokens:300,status:'ok'},
+      input:'订单号：SF1234567890 手机号：13800138000',output:'OK',durationMs:120,tokens:1000,inputTokens:700,outputTokens:300,cachedInputTokens:200,reasoningOutputTokens:50,status:'ok'},
     {at:'2026-12-22T11:00:01.000Z',service:'DeepSeek',operation:'check',appType:'chat',endpoint:'https://api.deepseek.com/chat/completions',
       input:'连接测试',durationMs:80,status:'error',error:'超时'}
   ].map(row=>JSON.stringify(row)).join('\n')+'\n','utf8')
@@ -421,7 +421,7 @@ else app.whenReady().then(async()=>{
     return {ok:restored && text.includes('自动进入官网客服') && !text.includes('5 秒内切换前台') && document.querySelectorAll('aside button').length===8 &&
       ['自动流程','咨询目标','快递单号（可选）','最大轮次','回复超时（秒）','实时执行监控','当前状态','执行步骤','识别区域','对话记录','历史任务与断点恢复','清空历史','模型调用监控','导出 CSV','脱敏历史','清空记录'].every(label=>text.includes(label)) &&
       text.includes('调用 2 次') && text.includes('成功 1') && text.includes('拦截 0') && text.includes('错误 1') &&
-      text.includes('Token 1000') && text.includes('输入 700 / 输出 300') && text.includes('估算费用 ¥0.0010') && text.includes('平均耗时 100 ms') && text.includes('输入 700 / 输出 300 Token · ¥0.0010') && text.includes('超时') &&
+      text.includes('Token 1000') && text.includes('输入 700 / 输出 300') && text.includes('估算费用 ¥0.0010') && text.includes('平均耗时 100 ms') && text.includes('输入 700 / 输出 300 Token · 缓存命中 200 / 推理 50 · ¥0.0010') && text.includes('超时') &&
       text.includes('订单号：[已脱敏]') && !text.includes('SF1234567890') && !text.includes('13800138000') &&
       text.includes('X 20–97% / Y 22–74%') &&
       document.querySelectorAll('aside input').length===5 &&
@@ -489,12 +489,12 @@ else app.whenReady().then(async()=>{
     const data=await window.desk.modelCalls()
     if(!data||data.rows.length!==2) return {ok:false,step:'rows'}
     const s=data.summary
-    if(s.total!==2||s.ok!==1||s.blocked!==0||s.error!==1||s.tokens!==1000||s.inputTokens!==700||s.outputTokens!==300||Math.abs(s.cost-0.001)>1e-9||s.avgDurationMs!==100) return {ok:false,step:'summary',summary:s}
+    if(s.total!==2||s.ok!==1||s.blocked!==0||s.error!==1||s.tokens!==1000||s.inputTokens!==700||s.outputTokens!==300||s.cachedInputTokens!==200||s.reasoningOutputTokens!==50||Math.abs(s.cost-0.001)>1e-9||s.avgDurationMs!==100) return {ok:false,step:'summary',summary:s}
     const raw=JSON.stringify(data)
     if(raw.includes('SF1234567890')||raw.includes('13800138000')) return {ok:false,step:'sanitize'}
     if(!raw.includes('订单号：[已脱敏]')||!raw.includes('手机号：[已脱敏]')) return {ok:false,step:'mask'}
     const text=document.body.innerText
-    if(!text.includes('模型调用监控')||!text.includes('调用 2 次')||!text.includes('估算费用 ¥0.0010')||!text.includes('输入 700 / 输出 300')||text.includes('SF1234567890')||text.includes('13800138000')) return {ok:false,step:'text'}
+    if(!text.includes('模型调用监控')||!text.includes('调用 2 次')||!text.includes('估算费用 ¥0.0010')||!text.includes('输入 700 / 输出 300')||text.split('缓存命中 200 / 推理 50').length<3||text.includes('SF1234567890')||text.includes('13800138000')) return {ok:false,step:'text',snapshot:text.slice(0,300)}
     const exportBtn=[...document.querySelectorAll('aside button')].find(b=>b.textContent==='导出 CSV')
     if(!exportBtn) return {ok:false,step:'export-button'}
     exportBtn.click()
