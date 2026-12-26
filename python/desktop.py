@@ -49,7 +49,39 @@ def message_box(box):
             and box.element_info.class_name in ('message', 'message question-btn'))
 
 
-def bubble(text, rect, area=None):
+LAYOUT_ERROR = '页面布局或缩放不一致，已停止（请恢复浏览器默认缩放并最大化窗口后重试）'
+
+
+def column_x(x, column):
+    left, right = column
+    return (x - left) / (right - left)
+
+
+def adaptive_geometry(rect, doc, edit, send):
+    check(edit is not None and send is not None, LAYOUT_ERROR)
+    l, t, r, b = rect
+    w, h = r - l, b - t
+    check(w > 0 and h > 0, LAYOUT_ERROR)
+
+    def nx(px):
+        return (px - l) / w
+
+    def ny(py):
+        return (py - t) / h
+
+    col_l = min(nx(edit.left), nx(send.left))
+    col_r = max(nx(edit.right), nx(send.right))
+    top = ny(doc.top) if doc is not None else 0.0
+    bottom = ny(edit.top)
+    check(col_r - col_l >= .2 and bottom - top >= .2, LAYOUT_ERROR)
+    pad = .02
+    actions = [max(0.0, col_l - pad), max(0.0, min(ny(edit.top), ny(send.top)) - pad),
+               min(1.0, col_r + pad), min(1.0, max(ny(edit.bottom), ny(send.bottom)) + pad)]
+    check(actions[0] < actions[2] and actions[1] < actions[3], LAYOUT_ERROR)
+    return {'column': [col_l, col_r], 'history': [col_l, top, col_r, bottom], 'actions': actions}
+
+
+def bubble(text, rect, area=None, column=None):
     box = text.parent()
     if not box or box.element_info.control_type != 'Group':
         return {}
@@ -67,7 +99,15 @@ def bubble(text, rect, area=None):
         if (bounds.left < left + int(x*width) or bounds.right > left + int(u*width)
                 or bounds.top < top + int(y*height) or bounds.bottom > top + int(v*height)):
             return {'clipped': True}
-    if .29 <= (bounds.left-left)/width <= .35:
+    if column:
+        col = column_x(((bounds.left + bounds.right) / 2 - left) / width, column)
+        if col <= .45:
+            hint = '客服'
+        elif kind == 'message' and col >= .55:
+            hint = '我方'
+        else:
+            return {}
+    elif .29 <= (bounds.left-left)/width <= .35:
         hint = '客服'
     elif kind == 'message' and (bounds.left-left)/width >= .55:
         hint = '我方'
@@ -329,11 +369,14 @@ class DesktopDriver:
     def controls(self, area):
         l,t,r,b = self.rect
         root = self.root
+        anchors = {}
         if self.host:
             docs = [d for d in root.descendants(control_type='Document') if d.is_visible()]
             if not docs:
+                self.anchors = anchors
                 return []
             root = max(docs, key=lambda d: d.rectangle().width()*d.rectangle().height())
+            anchors['doc'] = root.rectangle()
         items = []
         for c in root.descendants():
             role = c.element_info.control_type
@@ -344,13 +387,24 @@ class DesktopDriver:
             box = c.rectangle()
             if box.width() <= 0 or box.height() <= 0:
                 continue
+            text = c.window_text().strip()
+            if self.host == 'kf.zto.com':
+                if role == 'Edit' and 'edit' not in anchors:
+                    anchors['edit'] = box
+                elif role == 'Button' and text == '发送' and 'send' not in anchors:
+                    anchors['send'] = box
             x,y = box.mid_point()
-            item = dict(x=(x-l)/(r-l), y=(y-t)/(b-t), role=role, text=c.window_text().strip(), aid=c.element_info.automation_id)
+            item = dict(x=(x-l)/(r-l), y=(y-t)/(b-t), role=role, text=text, aid=c.element_info.automation_id)
             if inside(item, area):
                 if self.host == 'kf.zto.com' and role == 'Text' and is_suggestion(c):
                     item['suggestion'] = True
                 items.append((item,c))
+        self.anchors = anchors
         return items
+
+    def adaptive_layout(self):
+        anchors = getattr(self, 'anchors', {})
+        return adaptive_geometry(self.rect, anchors.get('doc'), anchors.get('edit'), anchors.get('send'))
 
     def capture(self, area):
         l,t,r,b = self.rect
@@ -427,13 +481,23 @@ class DesktopDriver:
                     and not any(inside(row, box) for box in menus)]
         if action == 'crop':
             return base64.b64encode(cv2.imencode('.png',self.capture(area))[1]).decode()
-        pairs = self.controls(area)
+        adaptive = bool(req.get('adaptive')) and self.host == 'kf.zto.com'
+        layout = None
+        if adaptive:
+            pairs = self.controls([0, 0, 1, 1])
+            layout = self.adaptive_layout()
+            area = layout['history'] if action == 'scan' else layout['actions']
+            pairs = [(i,c) for i,c in pairs if inside(i, area)]
+        else:
+            pairs = self.controls(area)
         self.guard(foreground=action != 'scan')
         if action == 'scan':
             if self.host == 'kf.zto.com' and req.get('bubbles'):
                 for item, control in pairs:
+                    if adaptive:
+                        item['col'] = round(column_x(item['x'], layout['column']), 4)
                     if item['role'] == 'Text' and not item.get('suggestion'):
-                        item.update(bubble(control, self.rect, area))
+                        item.update(bubble(control, self.rect, area, layout['column'] if adaptive else None))
                 if req.get('dialogueOnly'):
                     pairs = [(i,c) for i,c in pairs if i.get('suggestion') or
                              (i['role'] == 'Text' and message_box(c.parent()))]

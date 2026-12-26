@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {load,readText} from '../src/targets.ts'
 import {conversation} from '../src/dify.ts'
-import {run,runFlowTarget,alignHistory,sameHistory,sentBaseline,agentReply,checkLayout,readChecked} from '../src/targets/zhongtong.ts'
+import {run,runFlowTarget,alignHistory,sameHistory,sentBaseline,agentReply,checkLayout,readChecked,messages} from '../src/targets/zhongtong.ts'
 test('启动从官网进入客服，只点击一次，已有客服时直接复用',async()=>{
   for(const existing of [true,false]){
     const actions:string[]=[]
@@ -496,4 +496,55 @@ test('D33-1 布局守卫：方向提示冲突立即停止不重试',async()=>{
   }}
   await assert.rejects(()=>readChecked(async()=>driver.call('scan',{area:[.2,.22,.97,.74],bubbles:true})),/页面布局或缩放与校准不一致/)
   assert.equal(scans,1)
+})
+test('D33-1 自适应列定位：气泡与文本按列内坐标判方向并校验冲突',()=>{
+  const rows=messages([
+    {role:'Text',x:.9,y:.3,text:'客服消息',col:.2,hint:'客服'},
+    {role:'Text',x:.1,y:.5,text:'我方消息',col:.85,hint:'我方'},
+    {role:'Text',x:.5,y:.2,text:'12月26日 14:00',col:.5}
+  ])
+  assert.deepEqual(rows.map(row=>[row.side,row.text]),[['unknown','12月26日 14:00'],['agent','客服消息'],['self','我方消息']])
+  const good=[{role:'Text',x:.9,y:.3,text:'客服消息',col:.2,hint:'客服'},{role:'Text',x:.1,y:.5,text:'我方消息',col:.85,hint:'我方'}]
+  assert.equal(checkLayout(good),good)
+  assert.throws(()=>checkLayout([{role:'Text',x:.2,y:.3,text:'错位',col:.8,hint:'客服'}]),/页面布局或缩放与校准不一致/)
+  assert.throws(()=>checkLayout([{role:'Text',x:.9,y:.3,text:'错位',col:.3,hint:'我方'}]),/页面布局或缩放与校准不一致/)
+})
+test('D33-1 自适应读取：read 向 scan 传 adaptive 并按列坐标接受气泡',async t=>{
+  const calls:any[]=[]
+  let logged:any[]=[]
+  t.mock.method(console,'log',(rows:any[])=>{logged=rows})
+  const driver={async call(action:string,args?:any){
+    calls.push([action,args])
+    if(action==='bind') return true
+    if(action==='scan') return [{role:'Text',x:.75,y:.3,text:'你好',col:.2,hint:'客服'}]
+    throw Error('未预期动作：'+action)
+  }}
+  await run(driver,'read',[])
+  assert.equal(logged[0].side,'agent')
+  const scan=calls.find(call=>call[0]==='scan')
+  assert.equal(scan[1].adaptive,true)
+  assert.equal(scan[1].bubbles,true)
+})
+test('D33-1 自适应读取：readText 透传额外扫描参数',async()=>{
+  let args:any
+  const items=await readText({async call(_action,a){args=a;return [line]}},[0,0,1,1],false,true,{adaptive:true})
+  assert.deepEqual(items,[line])
+  assert.equal(args.adaptive,true)
+  assert.equal(args.bubbles,true)
+})
+test('D33-1 自适应写入：自动发送向 type 与 click 传 adaptive',async()=>{
+  let n=0
+  const seen:any={}
+  const driver={async call(action:string,args?:any){
+    if(action==='type'||action==='click'){seen[action]=args;return true}
+    if(action==='bind') return true
+    if(action==='scan'){
+      if(n++===5) throw Error('窗口改变')
+      return [{...line,text:n===1?'旧消息':'新消息'}]
+    }
+    throw Error('未预期动作：'+action)
+  }}
+  await assert.rejects(run(driver,'auto',['--calibrated','--send'],async()=>'回复'),/窗口改变/)
+  assert.equal(seen.type.adaptive,true)
+  assert.equal(seen.click.adaptive,true)
 })

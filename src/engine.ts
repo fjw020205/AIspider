@@ -25,6 +25,7 @@ export type ClickOptions={
   area?:readonly number[]
   rule:Record<string,unknown>
   expectedDraft?:string
+  adaptive?:boolean
   verify:VerifyStep
   verifyFailure?:string
   label?:string
@@ -33,6 +34,7 @@ export type InputOptions={
   area?:readonly number[]
   rule:Record<string,unknown>
   text:string
+  adaptive?:boolean
   verify:VerifyStep
   verifyFailure?:string
   label?:string
@@ -125,6 +127,7 @@ export function createEngine(driver:EngineDriver,options:EngineOptions={}){
     const args:Record<string,unknown>={rule:opts.rule}
     if(opts.area!==undefined) args.area=[...opts.area]
     if(opts.expectedDraft!==undefined) args.expectedDraft=opts.expectedDraft
+    if(opts.adaptive) args.adaptive=true
     await checkpoint()
     const result=await driver.call('click',args)
     const ok=await opts.verify(result)
@@ -140,6 +143,7 @@ export function createEngine(driver:EngineDriver,options:EngineOptions={}){
     if(typeof opts.verify!=='function') throw Error('输入操作缺少校验')
     const args:Record<string,unknown>={rule:opts.rule,text:opts.text}
     if(opts.area!==undefined) args.area=[...opts.area]
+    if(opts.adaptive) args.adaptive=true
     await checkpoint()
     const result=await driver.call('type',args)
     const ok=await opts.verify(result)

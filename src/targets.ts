@@ -1,13 +1,13 @@
 import {setTimeout as wait} from 'node:timers/promises'
 import {post} from './dify.ts'
 export type Driver = {call(action:string,args?:Record<string,unknown>):Promise<any>}
-export type Item={role:string,text:string,x:number,y:number,aid?:string,suggestion?:boolean,clipped?:boolean,bubbleId?:string,hint?:'我方'|'客服'}
+export type Item={role:string,text:string,x:number,y:number,aid?:string,suggestion?:boolean,clipped?:boolean,bubbleId?:string,hint?:'我方'|'客服',col?:number}
 export async function load(name:string){
   if(!/^[a-z][\w-]*$/.test(name)) throw Error('无效目标名')
   return import(`./targets/${name}.ts`)
 }
-export async function readText(driver:Driver,area:number[],vision=false,bubbles=false):Promise<Item[]>{
-  const controls:Item[]=await driver.call('scan',{area,...(bubbles?{bubbles:true}:{})})
+export async function readText(driver:Driver,area:number[],vision=false,bubbles=false,extra:Record<string,unknown>={}):Promise<Item[]>{
+  const controls:Item[]=await driver.call('scan',{area,...(bubbles?{bubbles:true}:{}),...extra})
   const text=controls.filter(i=>i.role==='Text' && i.text.trim())
   if(text.length) return text
   const rows=await driver.call('ocr',{area})

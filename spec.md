@@ -1,3 +1,29 @@
+# AIspider｜T2 + M｜开发第82轮：中通客服页锚点自适应定位（D33-1 自适应定位部分）
+
+## 范围
+- `python/desktop.py` 新增锚点自适应布局：从真实页面可见的输入框 `Edit`、`发送` 按钮与页面 `Document` 边界推导列范围、历史区域和操作区域（`adaptive_geometry`/`column_x`）；`scan/type/click/find/scroll` 带 `adaptive:true` 且 host 为 kf.zto.com 时用自适应区域筛选控件；`scan` 带 `bubbles` 时为控件附加列内归一化横坐标 `col`，气泡方向提示按列内中心判定（客服 ≤ .45，我方需 class=message 且 ≥ .55）；缺少输入框/发送按钮锚点时报「页面布局或缩放不一致，已停止」。
+- `src/targets/zhongtong.ts`：`messages` 与 `checkLayout` 优先使用 `col`（缺省回退 `x`）；读取与自动流程扫描传 `adaptive:true`；输入/发送操作传 `adaptive:true`。
+- `src/targets.ts`：`Item` 增加 `col?`，`readText` 支持透传额外扫描参数；`src/engine.ts`：`click`/`input` 支持 `adaptive` 并透传到驱动参数。
+- 先红单测（Python 8 条、Node 5 条）+ 变异验证 + 真实中通客服页只读复验（当前窗口 1938×1048 与浏览器缩放约 125% 后恢复 100%，只读扫描与 `find`，不输入不点击不发送）。
+
+## 不做
+- 不改气泡/文本方向阈值 .48/.69（改为作用在列内坐标）；不改 `checkLayout` 冲突判定规则；不放宽持续截断/方向冲突；不改变 OCR 路径与视觉模型路径区域；不做非最大化窗口真实复验（bind 仍强制最大化）；不发送任何消息、不输入、不点击真实客服页。
+
+## 验收
+- Python 单测：`adaptive_geometry` 由真实锚点（1938×1048）与窄居中列（1366×768）算出预期列/历史/操作区域；缺锚点报布局错误；`bubble` 自适应方向与裁切、旧版无列参数行为不变；`scan adaptive` 用整窗扫描并按自适应历史区域过滤、附加 `col` 与方向；`find adaptive` 用自适应操作区域排除区域外同名按钮；无锚点停止。
+- Node 单测：`messages`/`checkLayout` 使用 `col`；`read` 与 `readText` 透传 `adaptive`；自动发送 `type`/`click` 透传 `adaptive`；引擎透传。
+- 变异：① `adaptive_geometry` 固定列左边界 0 → Python 4 条失败；② 去掉 `scan` 附加 `col` → C81_6 失败；③ `columnX` 回退只用 `x` → Node 2 条失败；④ 去掉引擎 `adaptive` 透传 → 引擎 adaptive 用例失败；恢复后全绿。
+- 回归：Node 173 pass / 0 fail；Python 93 OK；build 退出 0；smoke PASS 19；ops:check `PASS 7 / SKIP 0`；CI success。
+- 真实复验：真实客服页（窗口 1938×1048）旧固定区域 `scan` 13 条且无欢迎气泡（顶部被 `.22` 裁掉），自适应 `scan` 14 条含欢迎气泡 `hint=客服 col=0.215`、无 clipped；自适应 `find` 同时唯一找到输入框与发送按钮；浏览器放大（Ctrl+加号×2）后自适应 `scan` 仍 14 条含欢迎气泡 `col=0.2479`、旧固定区域仍 13 条无气泡；Ctrl+0 恢复后自适应 15 条（新增时间行）含欢迎气泡 `col=0.215`；全程无输入/点击/发送；`.\stop.cmd` 关闭专用浏览器 8 进程复查 PIDS []。
+
+## 欠债
+- 先红：Python `tests.test_adaptive` `Ran 8 tests` `FAILED (failures=2, errors=6)`（缺少 `adaptive_geometry`/`column_x`/`bubble` 新参数，扫描未按自适应区域过滤）；Node 定向 `9 tests` `pass 4 / fail 5`（自适应列定位、read 透传、readText 透传、写入透传、引擎透传失败）。
+- 实现后：Python `tests.test_adaptive` 8 条全过；Node 定向 9 条全过。
+- 变异：① `col_l = 0.0` → Python `FAILED (failures=3, errors=1)`（C81_1/2/6/7）；② 去掉 `scan` 的 `item['col']` → C81_6 error；③ `columnX` 改为只用 `x` → Node `pass 6 / fail 2`（D33-1 列定位/读取）；④ 去掉引擎 `adaptive` 透传 → `tests 1 / pass 0 / fail 1`；恢复后全绿。
+- 回归：`npm.cmd test` 173 pass / 0 fail；Python `Ran 93 tests OK`；`npm.cmd run build` 退出 0；`npm.cmd run desktop:smoke` PASS 19；`ops:check` 提交后复跑。
+- 真实复验（14:04–14:12，专用浏览器 1640308 在线客服页，`%TEMP%\d33-verify\probe.py`、`real_read.py`）：旧固定区域 `scan` 13 条（仅热点/查件等菜单，无欢迎气泡、无 clipped），自适应 `scan` 14 条含欢迎气泡「嗨~我是小通…」`hint=客服 col=0.215`；自适应 `find` 唯一找到输入框与发送按钮；Ctrl+加号×2 放大后自适应 `scan` 仍 14 条含欢迎气泡 `col=0.2479`、旧固定区域仍 13 条无气泡；Ctrl+0 恢复后自适应 15 条（新增 `12月26日14:10` 时间行）含欢迎气泡 `col=0.215`；全程只读、无输入/点击/发送；`.\stop.cmd` 关闭专用浏览器 8 进程，复查 PIDS []。
+- 剩余：真实转接过渡页面二次复验仍未做；OCR 与视觉模型路径气泡几何未实现（自适应只作用于 UIA 扫描/操作）；真实非最大化窗口未复验（bind 仍强制最大化）；D33-1 其余原债务保留。
+
 # AIspider｜T2 + M｜开发第81轮：真实中通页键盘与鼠标守卫复验（D46-1 真实守卫部分）
 
 ## 范围

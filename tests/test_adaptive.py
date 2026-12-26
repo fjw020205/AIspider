@@ -1,0 +1,150 @@
+import sys
+import unittest
+from pathlib import Path
+from unittest.mock import Mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'python'))
+import desktop as d
+
+
+class Rect:
+    def __init__(self, l, t, r, b):
+        self.left, self.top, self.right, self.bottom = l, t, r, b
+
+    def width(self):
+        return self.right - self.left
+
+    def height(self):
+        return self.bottom - self.top
+
+    def mid_point(self):
+        return ((self.left + self.right) / 2, (self.top + self.bottom) / 2)
+
+
+def text_control(cls, bounds, runtime=(1, 2, 3)):
+    box = Mock()
+    box.element_info.control_type = 'Group'
+    box.element_info.class_name = cls
+    box.element_info.runtime_id = runtime
+    box.rectangle.return_value = bounds
+    ctrl = Mock()
+    ctrl.parent.return_value = box
+    return ctrl
+
+
+class AdaptiveGeometry(unittest.TestCase):
+    def test_C81_1_layout_from_real_anchors(self):
+        rect = (-9, -9, 1929, 1039)
+        doc = Rect(5, 100, 1915, 1025)
+        edit = Rect(528, 766, 1849, 924)
+        send = Rect(1762, 937, 1863, 973)
+        layout = d.adaptive_geometry(rect, doc, edit, send)
+        self.assertAlmostEqual(layout['column'][0], .277, places=3)
+        self.assertAlmostEqual(layout['column'][1], .966, places=3)
+        self.assertAlmostEqual(layout['history'][0], .277, places=3)
+        self.assertAlmostEqual(layout['history'][1], .104, places=3)
+        self.assertAlmostEqual(layout['history'][2], .966, places=3)
+        self.assertAlmostEqual(layout['history'][3], .740, places=3)
+        self.assertAlmostEqual(layout['actions'][0], .257, places=3)
+        self.assertAlmostEqual(layout['actions'][1], .720, places=3)
+        self.assertAlmostEqual(layout['actions'][2], .986, places=3)
+        self.assertAlmostEqual(layout['actions'][3], .957, places=3)
+
+    def test_C81_2_narrow_centered_column(self):
+        rect = (0, 0, 1366, 768)
+        doc = Rect(0, 70, 1366, 760)
+        edit = Rect(490, 584, 850, 692)
+        send = Rect(860, 660, 900, 706)
+        layout = d.adaptive_geometry(rect, doc, edit, send)
+        self.assertAlmostEqual(layout['column'][0], 490 / 1366, places=3)
+        self.assertAlmostEqual(layout['column'][1], 900 / 1366, places=3)
+        self.assertAlmostEqual(layout['history'][1], 70 / 768, places=3)
+        self.assertAlmostEqual(layout['history'][3], 584 / 768, places=3)
+        self.assertAlmostEqual(d.column_x(.60, layout['column']), (.60 * 1366 - 490) / 410, places=3)
+        self.assertLess(d.column_x(.45, layout['column']), .48)
+        self.assertGreater(d.column_x(.62, layout['column']), .69)
+
+    def test_C81_3_missing_anchor_stops_with_layout_error(self):
+        with self.assertRaisesRegex(ValueError, '页面布局或缩放不一致'):
+            d.adaptive_geometry((0, 0, 1000, 800), Rect(0, 80, 1000, 780), None, Rect(850, 700, 930, 750))
+        with self.assertRaisesRegex(ValueError, '页面布局或缩放不一致'):
+            d.adaptive_geometry((0, 0, 1000, 800), Rect(0, 80, 1000, 780), Rect(300, 600, 900, 700), None)
+
+    def test_C81_4_bubble_hint_and_clip_use_column_and_adaptive_area(self):
+        rect = (0, 0, 1000, 800)
+        area = [.3, .1, .9, .75]
+        column = [.3, .9]
+        agent = d.bubble(text_control('message', Rect(320, 100, 500, 150)), rect, area, column)
+        self.assertEqual(agent['hint'], '客服')
+        self.assertNotIn('clipped', agent)
+        mine = d.bubble(text_control('message', Rect(820, 200, 900, 250)), rect, area, column)
+        self.assertEqual(mine['hint'], '我方')
+        middle = d.bubble(text_control('message', Rect(550, 200, 650, 250)), rect, area, column)
+        self.assertEqual(middle, {})
+        clipped = d.bubble(text_control('message', Rect(320, 50, 500, 150)), rect, area, column)
+        self.assertEqual(clipped, {'clipped': True})
+
+    def test_C81_5_legacy_bubble_without_column_unchanged(self):
+        rect = (0, 0, 1000, 800)
+        legacy = d.bubble(text_control('message', Rect(310, 200, 500, 250)), rect, [.2, .22, .97, .74])
+        self.assertEqual(legacy['hint'], '客服')
+        shifted = d.bubble(text_control('message', Rect(400, 200, 500, 250)), rect, [.2, .22, .97, .74])
+        self.assertEqual(shifted, {})
+
+
+class AdaptiveRun(unittest.TestCase):
+    def driver(self):
+        driver = d.DesktopDriver()
+        driver.host = 'kf.zto.com'
+        driver.handle, driver.pid, driver.title = 18, (0, 2), '中通客服'
+        driver.dirty_mark = False
+        driver.rect = (0, 0, 1000, 800)
+        driver.guard = Mock()
+        driver.anchors = {
+            'doc': Rect(100, 80, 990, 790),
+            'edit': Rect(300, 600, 900, 720),
+            'send': Rect(850, 700, 930, 750),
+        }
+        return driver
+
+    def test_C81_6_scan_adaptive_filters_history_and_marks_column(self):
+        driver = self.driver()
+        calls = []
+        pairs = [
+            ({'role': 'Text', 'x': .40, 'y': .30, 'text': '客服消息'}, text_control('message', Rect(320, 200, 500, 280), (1, 1))),
+            ({'role': 'Text', 'x': .85, 'y': .50, 'text': '我方消息'}, text_control('message', Rect(800, 380, 900, 420), (1, 2))),
+            ({'role': 'Hyperlink', 'x': .10, 'y': .30, 'text': '侧栏'}, Mock()),
+            ({'role': 'Text', 'x': .40, 'y': .85, 'text': '底部'}, text_control('message', Rect(320, 660, 500, 700), (1, 3))),
+        ]
+
+        def controls(area):
+            calls.append(area)
+            return pairs
+
+        driver.controls = controls
+        rows = driver.run({'action': 'scan', 'area': [.2, .22, .97, .74], 'bubbles': True, 'adaptive': True})
+        self.assertEqual(calls, [[0, 0, 1, 1]])
+        self.assertEqual([r['text'] for r in rows], ['客服消息', '我方消息'])
+        self.assertEqual([r['hint'] for r in rows], ['客服', '我方'])
+        self.assertAlmostEqual(rows[0]['col'], (.40 - .30) / .63, places=3)
+        self.assertAlmostEqual(rows[1]['col'], (.85 - .30) / .63, places=3)
+        self.assertNotIn('clipped', rows[0])
+
+    def test_C81_7_find_adaptive_uses_action_area(self):
+        driver = self.driver()
+        inside = {'role': 'Button', 'x': .89, 'y': .91, 'text': '发送'}
+        outside = {'role': 'Button', 'x': .05, 'y': .91, 'text': '发送'}
+        driver.controls = lambda area: [(inside, Mock()), (outside, Mock())]
+        found = driver.run({'action': 'find', 'rule': {'text': '发送'}, 'adaptive': True})
+        self.assertEqual(found, inside)
+
+    def test_C81_8_scan_adaptive_without_anchors_stops(self):
+        driver = self.driver()
+        driver.anchors = {'doc': Rect(100, 80, 990, 790)}
+        driver.controls = lambda area: []
+        with self.assertRaisesRegex(ValueError, '页面布局或缩放不一致'):
+            driver.run({'action': 'scan', 'area': [.2, .22, .97, .74], 'bubbles': True, 'adaptive': True})
+
+
+if __name__ == '__main__':
+    unittest.main()

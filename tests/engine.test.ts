@@ -109,6 +109,17 @@ test('C23-3 通用引擎：点击缺校验不执行，校验失败或抛错不�
   assert.equal(calls,2)
 })
 
+test('C23-3 通用引擎：adaptive 标记透传给点击与输入',async()=>{
+  const calls:any[]=[]
+  const engine=createEngine({async call(action,args){calls.push([action,args]);return true}})
+  await engine.click({area:[.2,.74,.98,1],rule:{text:'发送'},expectedDraft:'你好',adaptive:true,verify:()=>true})
+  await engine.input({area:[.2,.74,.98,1],rule:{role:'Edit'},text:'你好',adaptive:true,verify:()=>true})
+  assert.equal(calls[0][0],'click')
+  assert.equal(calls[0][1].adaptive,true)
+  assert.equal(calls[1][0],'type')
+  assert.equal(calls[1][1].adaptive,true)
+})
+
 test('C23-3 通用引擎：输入拒绝空文本，缺校验不执行，校验失败只执行一次',async()=>{
   let calls=0
   const engine=createEngine({async call(action,args){

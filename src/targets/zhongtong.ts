@@ -17,20 +17,23 @@ export function loginWaitTimeoutHint(error:unknown){
 const browser={title:'中通|Chrome|Edge',className:'Chrome_WidgetWin_1'}
 const target={...browser,host:'kf.zto.com'}
 const history=[.2,.22,.97,.74]
-const input={area:[.2,.74,.98,1],rule:{role:'Edit'}}
-const send={area:[.2,.74,.98,1],rule:{text:'发送'}}
+const input={area:[.2,.74,.98,1],rule:{role:'Edit'},adaptive:true}
+const send={area:[.2,.74,.98,1],rule:{text:'发送'},adaptive:true}
+const columnX=(i:{x:number,col?:number})=>i.col??i.x
 
 export function messages(rows:Item[]){
-  return rows.slice().sort((a,b)=>a.y-b.y).map(i=>({
-    side:i.x<.48?'agent':i.x>.69?'self':'unknown',text:i.text.trim(),source:i.role
-  }))
+  return rows.slice().sort((a,b)=>a.y-b.y).map(i=>{
+    const x=columnX(i)
+    return {side:x<.48?'agent':x>.69?'self':'unknown',text:i.text.trim(),source:i.role}
+  })
 }
 const LAYOUT_ERROR='页面布局或缩放与校准不一致，已停止（请恢复浏览器默认缩放并最大化窗口后重试）'
-export function checkLayout<T extends Pick<Item,'clipped'|'hint'|'x'>>(rows:T[]){
+export function checkLayout<T extends Pick<Item,'clipped'|'hint'|'x'|'col'>>(rows:T[]){
   for(const row of rows){
     if(row.clipped) throw Error(LAYOUT_ERROR)
-    if(row.hint==='客服'&&row.x>.69) throw Error(LAYOUT_ERROR)
-    if(row.hint==='我方'&&row.x<.48) throw Error(LAYOUT_ERROR)
+    const x=columnX(row)
+    if(row.hint==='客服'&&x>.69) throw Error(LAYOUT_ERROR)
+    if(row.hint==='我方'&&x<.48) throw Error(LAYOUT_ERROR)
   }
   return rows
 }
@@ -189,7 +192,7 @@ export async function run(driver:Driver,mode:string,flags:string[],reply=convers
   if(mode===launchMode) return enter(driver,console.log,'start')
   await driver.call('bind',{target})
   if(mode==='probe') return console.table((await driver.call('scan')).map(({text,...i}:Item)=>({...i,length:text.length})))
-  const read=async()=>messages(await readChecked(()=>readText(driver,history,flags.includes('--vision'),true)))
+  const read=async()=>messages(await readChecked(()=>readText(driver,history,flags.includes('--vision'),true,{adaptive:true})))
   if(mode==='read') return console.log(await read())
   if(mode!=='auto'||!flags.includes('--send')||!flags.includes('--calibrated')) throw Error('自动发送需要先核对消息区域、左右方向和输入框，再显式指定 --calibrated --send')
   if(flags.includes('--flow')) return runBusiness(driver,flags,reply)
@@ -252,7 +255,7 @@ export async function runFlowTarget(driver:Driver,options:FlowRunOptions){
   const readItems=async():Promise<Item[]>=>engine.recognize<Item>({
     area:history,
     method,
-    extra:{bubbles:true},
+    extra:{bubbles:true,adaptive:true},
     accept:item=>(item.role==='Text'||item.role==='OCR')&&!!item.text.trim()
   })
   let monitored=''
