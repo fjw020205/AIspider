@@ -199,5 +199,74 @@ class AdaptiveOcr(unittest.TestCase):
         driver.vision.assert_not_called()
 
 
+class AdaptiveOcrFilter(unittest.TestCase):
+    driver = AdaptiveRun.driver
+
+    class Root:
+        def __init__(self, groups):
+            self.groups = groups
+
+        def descendants(self, control_type=None):
+            return self.groups
+
+    def group(self, cls, bounds):
+        g = Mock()
+        g.element_info.class_name = cls
+        g.is_visible.return_value = True
+        g.rectangle.return_value = bounds
+        return g
+
+    def test_C83_1_dialogue_uses_message_group_boxes_without_text(self):
+        driver = self.driver()
+        driver.controls = lambda area: []
+        driver.root = self.Root([self.group('message', Rect(320, 200, 500, 280))])
+        rows = [{'role': 'OCR', 'text': '欢迎', 'x': .40, 'y': .30},
+                {'role': 'OCR', 'text': '设置及其他', 'x': .90, 'y': .12},
+                {'role': 'OCR', 'text': '侧栏', 'x': .05, 'y': .30}]
+        driver.vision = Mock(return_value=rows)
+        out = driver.run({'action': 'ocr', 'area': [.2, .22, .97, .74], 'adaptive': True,
+                          'excludeSuggestions': True, 'dialogueOnly': True})
+        self.assertEqual([r['text'] for r in out], ['欢迎'])
+        self.assertEqual(out[0]['col'], round((.40 - .30) / .63, 4))
+
+    def test_C83_2_dialogue_without_regions_falls_back_when_adaptive(self):
+        driver = self.driver()
+        driver.controls = lambda area: []
+        driver.root = self.Root([])
+        rows = [{'role': 'OCR', 'text': '客服消息', 'x': .40, 'y': .30},
+                {'role': 'OCR', 'text': '另一行', 'x': .70, 'y': .40}]
+        driver.vision = Mock(return_value=[dict(r) for r in rows])
+        req = {'action': 'ocr', 'area': [.2, .22, .97, .74],
+               'excludeSuggestions': True, 'dialogueOnly': True}
+        out = driver.run({**req, 'adaptive': True})
+        self.assertEqual([r['text'] for r in out], ['客服消息', '另一行'])
+        self.assertEqual(driver.run(req), [])
+
+    def test_C83_3_dialogue_excludes_menu_and_chrome_keeps_message(self):
+        driver = self.driver()
+        menu_box = Mock()
+        menu_box.element_info.class_name = 'message question-btn'
+        menu_box.rectangle.return_value = Rect(320, 460, 500, 520)
+        menu_ctrl = Mock()
+        menu_ctrl.parent.return_value = menu_box
+        pairs = [
+            ({'role': 'Text', 'x': .40, 'y': .60, 'text': '热点', 'suggestion': True}, menu_ctrl),
+            ({'role': 'Text', 'x': .40, 'y': .30, 'text': '欢迎'},
+             text_control('message', Rect(320, 200, 500, 280), (1, 1))),
+        ]
+        areas = []
+        driver.controls = lambda area: (areas.append(area), pairs)[1]
+        driver.root = self.Root([])
+        rows = [{'role': 'OCR', 'text': '欢迎', 'x': .40, 'y': .30},
+                {'role': 'OCR', 'text': '热点', 'x': .40, 'y': .60},
+                {'role': 'OCR', 'text': '设置及其他', 'x': .90, 'y': .12}]
+        driver.vision = Mock(return_value=rows)
+        out = driver.run({'action': 'ocr', 'area': [.2, .22, .97, .74], 'adaptive': True,
+                          'excludeSuggestions': True, 'dialogueOnly': True})
+        self.assertEqual(areas, [[0, 0, 1, 1], [.30, .1, .93, .75]])
+        self.assertEqual([r['text'] for r in out], ['欢迎'])
+        self.assertEqual(out[0]['col'], round((.40 - .30) / .63, 4))
+
+
 if __name__ == '__main__':
     unittest.main()

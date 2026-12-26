@@ -115,6 +115,8 @@ export function createEngine(driver:EngineDriver,options:EngineOptions={}){
         if(!Array.isArray(layout?.history)||layout.history.length!==4) throw Error('页面布局或缩放不一致，已停止（自适应区域无效）')
         args.area=[...layout.history]
         args.adaptive=true
+        args.excludeSuggestions=true
+        args.dialogueOnly=true
       }
       return args
     }

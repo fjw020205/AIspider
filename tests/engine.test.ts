@@ -134,7 +134,7 @@ test('C23-3 通用引擎：自适应 OCR 先取布局并按历史区域识别',a
     assert.deepEqual(rows,[{role:'OCR',text:'文字',x:.4,y:.3,col:.15}])
     assert.deepEqual(actions.map(call=>call[0]),method==='ocr'?['layout','ocr']:['scan','layout','ocr'])
     const ocrCall=actions.find(call=>call[0]==='ocr')
-    assert.deepEqual(ocrCall[1],{area:[.3,.1,.93,.75],adaptive:true})
+    assert.deepEqual(ocrCall[1],{area:[.3,.1,.93,.75],adaptive:true,excludeSuggestions:true,dialogueOnly:true})
   }
   const invalid=createEngine({async call(action:string){
     if(action==='layout') return {history:[.3,.1]}

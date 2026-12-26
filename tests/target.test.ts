@@ -545,7 +545,7 @@ test('D33-1 自适应 OCR：扫描无文本时按 layout 历史区域识别并�
   const rows=await readText(driver,[.2,.22,.97,.74],false,true,{adaptive:true})
   assert.deepEqual(rows,[{role:'OCR',text:'客服消息',x:.4,y:.3,col:.1587}])
   assert.deepEqual(calls.map(call=>call[0]),['scan','layout','ocr'])
-  assert.deepEqual(calls[2][1],{area:[.3,.1,.93,.75],adaptive:true})
+  assert.deepEqual(calls[2][1],{area:[.3,.1,.93,.75],adaptive:true,excludeSuggestions:true,dialogueOnly:true})
 })
 test('D33-1 自适应 OCR：layout 区域无效时停止且不调用 OCR',async()=>{
   const calls:string[]=[]

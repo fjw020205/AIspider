@@ -402,6 +402,30 @@ class DesktopDriver:
         self.anchors = anchors
         return items
 
+    def message_regions(self, area):
+        l,t,r,b = self.rect
+        regions = set()
+        try:
+            groups = self.root.descendants(control_type='Group')
+        except Exception:
+            return regions
+        for g in groups:
+            try:
+                if (g.element_info.class_name not in ('message', 'message question-btn')
+                        or not g.is_visible()):
+                    continue
+                box = g.rectangle()
+            except Exception:
+                continue
+            if box.width() <= 0 or box.height() <= 0:
+                continue
+            cx, cy = box.mid_point()
+            if not inside({'x': (cx-l)/(r-l), 'y': (cy-t)/(b-t)}, area):
+                continue
+            regions.add(((box.left-l)/(r-l), (box.top-t)/(b-t),
+                         (box.right-l)/(r-l), (box.bottom-t)/(b-t)))
+        return regions
+
     def adaptive_layout(self):
         anchors = getattr(self, 'anchors', {})
         return adaptive_geometry(self.rect, anchors.get('doc'), anchors.get('edit'), anchors.get('send'))
@@ -485,11 +509,13 @@ class DesktopDriver:
                     regions.add(((box.left-l)/(r-l), (box.top-t)/(b-t),
                                  (box.right-l)/(r-l), (box.bottom-t)/(b-t)))
                 self.guard()
-                if dialogue and not messages:
+                if dialogue and layout:
+                    messages |= self.message_regions(area)
+                if dialogue and not messages and not layout:
                     rows = []
                 else:
                     rows = [row for row in self.vision(area)
-                            if (not dialogue or any(inside(row, box) for box in messages))
+                            if (not dialogue or not messages or any(inside(row, box) for box in messages))
                             and not any(inside(row, box) for box in menus)]
             if layout:
                 for row in rows:

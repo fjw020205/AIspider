@@ -1,3 +1,28 @@
+# AIspider｜T2 + M｜开发第84轮：OCR 流程模式页面文字/菜单过滤（D33-1 新留债）
+
+## 范围
+- `python/desktop.py`：`ocr` 带 `adaptive` 且 `dialogueOnly` 时，除现有 Text 父级消息框外，还从 UIA 可见 `Group`（class 为 `message`/`message question-btn`）收集消息区域并过滤识别结果；`adaptive` 下 `dialogueOnly` 找不到任何消息区域时回落到「排除菜单建议后的全部识别结果」，不再直接返回空；旧版无 `adaptive` 行为保持不变。
+- `src/targets.ts`：`readText` 在 `adaptive` 回退 OCR 时额外传 `excludeSuggestions:true` 与 `dialogueOnly:true`；`src/engine.ts`：自适应 OCR（显式 OCR 与回落 OCR）同样传这两个过滤参数。
+- 先红单测（Python 3 条、Node 2 条断言同步）+ 变异验证 + 全量回归 + 真实中通客服页只读 OCR 复验（确认不再包含「设置及其他」与菜单项，仅保留对话气泡）。
+
+## 不做
+- 不改 UIA `scan` 的菜单过滤与 `MENU_LINE` 规则；不改变非自适应 OCR 行为与测试；不改视觉模型提示词；不输入、不点击、不发送真实消息。
+
+## 验收
+- Python 单测：无 Text 控件但存在 `message` Group 时，自适应 `dialogueOnly` 只保留消息框内识别行并带 `col`；无任何消息区域时自适应 `dialogueOnly` 回落为排除菜单后的结果；同时存在菜单建议与消息框时只保留消息框内行；旧版无 `adaptive` 仍返回空。
+- Node 单测：`readText` 自适应 OCR 参数含 `{area: history, adaptive:true, excludeSuggestions:true, dialogueOnly:true}`；引擎自适应 OCR 参数同样包含过滤参数。
+- 回归：`npm.cmd test`、Python 全量 unittest、`npm.cmd run build`、`npm.cmd run desktop:smoke`。
+- 变异：去掉 Python 消息区域收集、去掉回落、去掉 TS 过滤参数，对应测试必须变红。
+- 真实只读复验：自适应 OCR 仅返回对话气泡（不含「设置及其他」与菜单项）。
+
+## 欠债
+- 先红：Python `tests.test_adaptive` → `Ran 15 tests` `FAILED (failures=2, errors=1)`；Node 定向 `node --test --test-name-pattern "D33-1 自适应 OCR|C23-3 通用引擎：自适应 OCR" tests/target.test.ts tests/engine.test.ts` → `# tests 3` `# pass 1` `# fail 2`。
+- 实现后定向：Python `Ran 15 tests` `OK`；Node 定向 `# tests 16` `# pass 16` `# fail 0`。
+- 变异：① 去掉消息区域收集 → Python `FAILED (failures=1)`；② 去掉自适应回落 → `FAILED (failures=1)`；③ `readText` 去掉过滤参数 → Node `# pass 1 / # fail 1`；④ 引擎去掉过滤参数 → `# pass 0 / # fail 1`；均已恢复并复绿。
+- 回归：`npm.cmd test` → `# tests 178` `# pass 178` `# fail 0`；Python `Ran 100 tests OK`；`npm.cmd run build` 退出 0；`npm.cmd run desktop:smoke` PASS 19。
+- 真实只读复验（14:38–14:40，专用浏览器 1770288，在线客服页，`%TEMP%\d33-verify\real_ocr.py`，不输入不点击不发送）：`layout` 列 `[0.277,0.966]`、历史 `[0.277,0.104,0.966,0.74]`；不带过滤自适应 OCR 仍 11 条（含「设置及其他」与菜单项）；带 `excludeSuggestions:true,dialogueOnly:true` 自适应 OCR 仅 1 条欢迎气泡 `col=0.2124`（无「设置及其他」、无菜单项）；`.\stop.cmd` 关闭专用浏览器 8 进程。
+- 自检：① 规格逐条跑过；② 变异四条均红后恢复；③ 这次没做：真实无 UIA Text 页面复验（仅单测覆盖 message Group 回落）、OCR 无 `hint`/`clipped`；顺手加的：无；改到范围外的：无；④ 留债：真实转接过渡二次复验；真实非最大化窗口复验；OCR 路径无 `hint`/`clipped`；OCR 页面若既无 Text 也无 message Group 时只能过滤菜单建议、无法区分其他页面文字。
+
 # AIspider｜T2 + M｜开发第83轮：中通客服页 OCR/视觉路径自适应几何与列坐标阈值统一（D33-1 剩余部分）
 
 ## 范围

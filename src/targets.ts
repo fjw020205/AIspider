@@ -16,7 +16,7 @@ export async function readText(driver:Driver,area:number[],vision=false,bubbles=
     if(!Array.isArray(layout?.history)||layout.history.length!==4) throw Error('页面布局或缩放不一致，已停止（自适应区域无效）')
     scanArea=layout.history
   }
-  const rows=await driver.call('ocr',{area:scanArea,...(extra.adaptive?{adaptive:true}:{})})
+  const rows=await driver.call('ocr',{area:scanArea,...(extra.adaptive?{adaptive:true,excludeSuggestions:true,dialogueOnly:true}:{})})
   if(rows.length || !vision) return rows
   const image=await driver.call('crop',{area:scanArea})
   const data=await post(process.env.VISION_BASE_URL??'',process.env.VISION_API_KEY??'','/chat/completions',{
