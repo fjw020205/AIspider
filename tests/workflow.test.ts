@@ -176,6 +176,56 @@ test('C95-1 循环条件操作切换与比较值解析',()=>{
   assert.equal(conditionValue('contains',' 完成 '),' 完成 ')
 })
 
+test('C96-1 并行步骤校验、并发执行与变量日志合并',async()=>{
+  assert.throws(()=>validateWorkflow([{id:'p',type:'parallel',branches:[[{id:'a',type:'action',op:'read',args:{}}]]}]),/并行分支需为 2–4 个/)
+  assert.throws(()=>validateWorkflow([{id:'p',type:'parallel',branches:[[],[]]}]),/并行分支不能为空/)
+  assert.throws(()=>validateWorkflow([{id:'p',type:'parallel',branches:[[{id:'c',type:'action',op:'click',args:{text:'x'}}],[{id:'r',type:'action',op:'read',args:{}}]]}]),/禁止点击或输入/)
+  assert.throws(()=>validateWorkflow([{id:'p',type:'parallel',branches:[[{id:'dup',type:'action',op:'read',args:{}}],[{id:'dup',type:'action',op:'read',args:{}}]]}]),/步骤标识重复/)
+  const steps=[{id:'p',type:'parallel',branches:[
+    [{id:'m1',type:'model',prompt:'A',saveAs:'a'}],
+    [{id:'r2',type:'action',op:'read',args:{},saveAs:'b'}]
+  ]}] as Parameters<typeof runWorkflow>[0]
+  const started:string[]=[]
+  let releaseModel!:()=>void
+  let releaseRead!:()=>void
+  const modelDone=new Promise<string>(resolve=>{releaseModel=()=>resolve('VA')})
+  const readDone=new Promise<string>(resolve=>{releaseRead=()=>resolve('VB')})
+  const logs:string[]=[]
+  const run=runWorkflow(steps,{
+    action:async()=>{started.push('read');return await readDone},
+    model:async(prompt)=>{started.push(`model:${prompt}`);return await modelDone}
+  },{variables:{base:1},log:line=>logs.push(`L:${line}`)})
+  await new Promise(resolve=>setTimeout(resolve,10))
+  assert.deepEqual(started.sort(),['model:A','read'])
+  assert.deepEqual(logs,['L:并行执行 p · 2 个分支'])
+  releaseModel()
+  releaseRead()
+  const result=await run
+  assert.equal(result.steps,3)
+  assert.equal(result.modelCalls,1)
+  assert.deepEqual(result.variables,{base:1,a:'VA',b:'VB'})
+  assert.deepEqual(result.logs,['并行执行 p · 2 个分支','模型调用 m1 · 保存到 a','固定操作 r2 · read'])
+  assert.deepEqual(logs,result.logs.map(line=>`L:${line}`))
+})
+
+test('C96-2 并行分支失败等待其余分支完成后按顺序报错',async()=>{
+  let slowDone=false
+  const steps=[{id:'p',type:'parallel',branches:[
+    [{id:'m1',type:'model',prompt:'A',saveAs:'a'}],
+    [{id:'m2',type:'model',prompt:'B',saveAs:'b'}]
+  ]}] as Parameters<typeof runWorkflow>[0]
+  await assert.rejects(runWorkflow(steps,{
+    action:async()=>true,
+    model:async(prompt)=>{
+      if(prompt==='A') throw Error('boom')
+      await new Promise(resolve=>setTimeout(resolve,10))
+      slowDone=true
+      return 'ok'
+    }
+  }),/模型调用 m1 失败：boom/)
+  assert.equal(slowDone,true)
+})
+
 test('C25-5 适配器失败不重试不继续且控制中断立即生效',async()=>{
   let failedAction=0
   let afterAction=0

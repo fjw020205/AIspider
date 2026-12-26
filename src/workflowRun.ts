@@ -87,6 +87,8 @@ function walkActions(steps:WorkflowStep[],visit:(step:WorkflowActionStep)=>void)
       if(step.else) walkActions(step.else,visit)
     }else if(step.type==='loop'){
       walkActions(step.body,visit)
+    }else if(step.type==='parallel'){
+      for(const branch of step.branches) walkActions(branch,visit)
     }
   }
 }

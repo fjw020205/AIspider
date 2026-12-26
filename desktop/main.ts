@@ -684,6 +684,16 @@ else app.whenReady().then(async()=>{
     if([...loopRoot().querySelectorAll(':scope > label, :scope > .wf-row label')].find(l=>l.textContent.startsWith('条件字段'))?.querySelector('input')?.value!=='summary') return {ok:false,step:'while-edit'}
     ;[...loopRoot().querySelectorAll(':scope > .wf-head .wf-actions button')].find(b=>b.textContent==='删除').click(); await wait(60)
     if(document.querySelectorAll('.wf-step').length!==before) return {ok:false,step:'loop-remove',count:document.querySelectorAll('.wf-step').length}
+    typeSel.value='parallel'; typeSel.dispatchEvent(new Event('change')); await wait(40)
+    ;[...document.querySelectorAll('button')].find(b=>b.textContent==='+ 添加到根').click(); await wait(60)
+    const isParallelRoot=s=>[...s.children].some(c=>c.classList.contains('wf-head')&&c.querySelector('b')?.textContent==='并行执行')
+    const parallelRoot=()=>[...document.querySelectorAll('.wf-step')].filter(isParallelRoot).at(-1)
+    if(!parallelRoot()||document.querySelectorAll('.wf-step').length!==before+3) return {ok:false,step:'parallel-add',count:document.querySelectorAll('.wf-step').length}
+    if(!parallelRoot().textContent.includes('并行分支 1')||!parallelRoot().textContent.includes('并行分支 2')) return {ok:false,step:'parallel-branches'}
+    ;[...parallelRoot().querySelectorAll(':scope > .wf-branch button')].find(b=>b.textContent==='+ 添加并行分支').click(); await wait(60)
+    if(!parallelRoot().textContent.includes('并行分支 3')) return {ok:false,step:'parallel-add-branch'}
+    ;[...parallelRoot().querySelectorAll(':scope > .wf-head .wf-actions button')].find(b=>b.textContent==='删除').click(); await wait(60)
+    if(document.querySelectorAll('.wf-step').length!==before) return {ok:false,step:'parallel-remove',count:document.querySelectorAll('.wf-step').length}
     ;[...document.querySelectorAll('button')].find(b=>b.textContent==='离线试运行').click()
     for(let i=0;i<60&&!text().includes('完成 · 步骤')&&!text().includes('试运行失败');i++) await wait(50)
     if(!text().includes('完成 · 步骤 6 · 模型调用 3 次 · 不调用真实模型')) return {ok:false,step:'run',result:document.querySelector('.wf-result')?.innerText}

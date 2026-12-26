@@ -237,18 +237,23 @@ const workflowMode=ref<'read'|'operate'>('read'), workflowConfirmed=ref(false)
 const workflowLiveLogs=shallowRef<string[]>([]), workflowLiveResult=shallowRef<WorkflowResult|undefined>(), workflowLiveError=ref('')
 const workflowSaved=shallowRef<{name:string,updatedAt:string}[]>([]), workflowName=ref(''), workflowSelected=ref('')
 let workflowSeq=0, workflowRunSeq=0
-const workflowTypeLabel:Record<WorkflowStepType,string>={action:'固定操作',condition:'条件判断',loop:'循环',model:'模型调用'}
+const workflowTypeLabel:Record<WorkflowStepType,string>={action:'固定操作',condition:'条件判断',loop:'循环',model:'模型调用',parallel:'并行执行'}
 function nextWorkflowId(type:WorkflowStepType){workflowSeq++;return `wf-${type}-${workflowSeq}`}
 function newWorkflowStep(type:WorkflowStepType):WorkflowStep{
   const id=nextWorkflowId(type)
   if(type==='action') return {id,type,op:'read',args:{},saveAs:'result'}
   if(type==='condition') return {id,type,condition:{field:'text',op:'contains',value:'快递'},then:[],else:[]}
   if(type==='loop') return {id,type,times:2,body:[{id:nextWorkflowId('action'),type:'action',op:'wait',args:{timeoutMs:1000}}]}
+  if(type==='parallel') return {id,type,branches:[
+    [{id:nextWorkflowId('action'),type:'action',op:'wait',args:{timeoutMs:1000}}],
+    [{id:nextWorkflowId('action'),type:'action',op:'wait',args:{timeoutMs:1000}}]
+  ]}
   return {id,type,prompt:'请总结当前进展',saveAs:'summary'}
 }
 function workflowChildren(step:WorkflowStep):WorkflowStep[][]{
   if(step.type==='condition') return step.else?[step.then,step.else]:[step.then]
   if(step.type==='loop') return [step.body]
+  if(step.type==='parallel') return step.branches
   return []
 }
 function findWorkflowStep(list:WorkflowStep[],id:string):WorkflowStep|undefined{
@@ -283,7 +288,7 @@ function moveWorkflowStep(list:WorkflowStep[],id:string,delta:number):boolean{
   for(const step of list){for(const children of workflowChildren(step)){if(moveWorkflowStep(children,id,delta)) return true}}
   return false
 }
-function appendWorkflowStep(list:WorkflowStep[],containerId:string,slot:'then'|'else'|'body',created:WorkflowStep):boolean{
+function appendWorkflowStep(list:WorkflowStep[],containerId:string,slot:string,created:WorkflowStep):boolean{
   for(const step of list){
     if(step.id===containerId){
       if(step.type==='condition'&&(slot==='then'||slot==='else')){
@@ -292,12 +297,16 @@ function appendWorkflowStep(list:WorkflowStep[],containerId:string,slot:'then'|'
         return true
       }
       if(step.type==='loop'&&slot==='body'){step.body.push(created);return true}
+      if(step.type==='parallel'&&slot.startsWith('branch-')){
+        const index=Number(slot.slice(7))
+        if(Number.isInteger(index)&&index>=0&&index<step.branches.length){step.branches[index].push(created);return true}
+      }
     }
     for(const children of workflowChildren(step)){if(appendWorkflowStep(children,containerId,slot,created)) return true}
   }
   return false
 }
-function addWorkflowStep(containerId?:string,slot?:'then'|'else'|'body'){
+function addWorkflowStep(containerId?:string,slot?:string){
   const created=newWorkflowStep(workflowType.value)
   editWorkflow(steps=>{if(containerId&&slot) appendWorkflowStep(steps,containerId,slot,created);else steps.push(created)})
 }
@@ -486,6 +495,21 @@ function renderWorkflowStep(step:WorkflowStep):any{
       h('div',{class:'wf-branch-title'},[h('small','否则分支'),button('+ 添加否则步骤',()=>addWorkflowStep(step.id,'else'),workflowRunning.value)]),
       ...((step.else??[]).length?(step.else??[]).map(item=>renderWorkflowStep(item)):[h('small','暂无步骤')])
     ]))
+  }else if(step.type==='parallel'){
+    children.push(h('div',{class:'wf-row'},[
+      h('small','并行分支（仅允许读取/等待/模型/条件/循环，禁止点击/输入；变量按分支顺序合并）')
+    ]))
+    step.branches.forEach((branch,index)=>{
+      children.push(h('div',{class:'wf-branch'},[
+        h('div',{class:'wf-branch-title'},[
+          h('small',`并行分支 ${index+1}`),
+          button(`+ 添加分支${index+1}步骤`,()=>addWorkflowStep(step.id,`branch-${index}`),workflowRunning.value),
+          ...(index===0?[button('+ 添加并行分支',()=>patchWorkflowStep(step.id,item=>{if(item.type==='parallel'&&item.branches.length<4) item.branches.push([])}),workflowRunning.value||step.branches.length>=4)]:[]),
+          ...(step.branches.length>2?[button('删除分支',()=>patchWorkflowStep(step.id,item=>{if(item.type==='parallel'&&item.branches.length>2) item.branches.splice(index,1)}),workflowRunning.value)]:[])
+        ]),
+        ...(branch.length?branch.map(item=>renderWorkflowStep(item)):[h('small','暂无步骤')])
+      ]))
+    })
   }else{
     const whileCond=step.while, needsValue=!!whileCond&&whileCond.op!=='truthy'&&whileCond.op!=='exists'
     children.push(h('div',{class:'wf-row'},[
@@ -788,7 +812,7 @@ createApp({setup(){
           h('h3',`可视化流程编排 · 离线试运行 · ${workflowMode.value==='read'?'真实运行（只读）':'真实运行（操作）'}`),
           h('div',{class:'wf-toolbar'},[
             select('示例模板',workflowTemplate.value,{demo:'示例：查件流程',empty:'空白流程'},chooseWorkflowTemplate,workflowRunning.value),
-            select('新增步骤类型',workflowType.value,{action:'固定操作',condition:'条件判断',loop:'循环',model:'模型调用'},v=>workflowType.value=v as WorkflowStepType,workflowRunning.value),
+            select('新增步骤类型',workflowType.value,{action:'固定操作',condition:'条件判断',loop:'循环',model:'模型调用',parallel:'并行执行'},v=>workflowType.value=v as WorkflowStepType,workflowRunning.value),
             button('+ 添加到根',()=>addWorkflowStep(),workflowRunning.value),
             button('清空',()=>editWorkflow(steps=>{steps.splice(0,steps.length)}),workflowRunning.value),
             button(workflowRunning.value?'试运行中…':'离线试运行',runOfflineWorkflow,workflowRunning.value,'primary')
