@@ -1,5 +1,9 @@
  # AIspider 问题记录
 
+2026-12-27｜开发99（D38-1 整进程关闭重启复验发现：强制结束进程时最近约 30 秒的 localStorage 日志与最近画面可能未落盘而丢失）｜真实工作台整进程关闭重启复验中，采集完成后约 15 秒 `taskkill /T /F`，重启后运行日志与实时画面未包含该次采集（界面显示「等待读取目标区域」）；检查 `%APPDATA%\Electron\Local Storage\leveldb\000003.log` 无 `aispider.lastFrame.v1` 且 mtime 停在旧值。复测等待约 36 秒（至 00:04:01）后同一日志变为 220365 字节并出现 `lastFrame.v1` 与采集日志，此时强杀重启可恢复画面；改用 `CloseMainWindow` 正常关闭时即时落盘（`000004.log` 220697 字节含 `lastFrame.v1` 与 00:05:18 日志），重启后配置、历史任务、监控、00:05:16–00:05:18 日志与实时画面图片均恢复。原因：Chromium DOMStorage 异步提交到 LevelDB 有延迟，强杀来不及提交；任务历史/监控由主进程原子写 `tasks.json`，不受影响。处理（本轮无代码改动）：在 README 与 spec 欠债表如实记录限制与复现证据；不在本轮改持久化实现。验证：整进程强制结束（落盘前/落盘后）与正常关闭两类重启、真实中通只读采集（UIA 0 条、排除 13 条推荐菜单）现场复验；回归 Node 194 pass、Python 108 OK、build 0、smoke PASS 20、ops `PASS 7 / SKIP 0`。预防（规则化去向：写进规则）：README「最容易坏在哪」与 D38-1 行明确「强制结束约 30 秒内可能丢最近日志/画面，正常关闭即时落盘」；后续若要崩溃也不丢，在主进程采集/日志写入后调用 `session.flushStorageData()` 并补冒烟/单测用例（已列入 spec 欠债与 D38-1 剩余项）。
+- 编号：D38-1（落盘延迟局限）；状态：已记录（真实整进程重启恢复已验证；崩溃即时落盘留债）；剩余：`session.flushStorageData()` 可选改进、恢复进行中流程、缓存加密
+- 规则化去向：README 第 1/4 节限制说明与 D38-1 欠债行 + spec 欠债表（写进规则）
+
 2026-12-26｜开发98（无读取前置步骤的点击/输入流程未绑定目标窗口就执行，现场复验暴露）｜真实工作台复验中，仅含点击与输入步骤的流程执行时 `find` 直接返回「前台窗口改变，已停止」，原因是工作台真实运行只在 `read` 的 reader 里绑定目标，act 路径未绑定，`local.call('find')` 在没有窗口句柄时触发守卫。处理：`src/workflowRun.ts` `WorkflowRunDeps` 新增可选 `beforeAct`，`runWorkflowSession` 在首次 click/input 动作前调用一次，失败直接中止且不执行动作；`desktop/main.ts` 传入 `beforeAct`，若读取步骤未成功绑定则调用当前业务 `plugin.bind(local,log,'reuse-only')`，并在读取成功后设置已绑定避免重复绑定。验证：`tests/workflow-run.test.ts` C98-1 先红（实际动作序列缺少 bind，初始化 beforeAct 失败时动作仍执行），实现后绿；变异删除 beforeAct 调用后 C98-1 恢复失败；全量回归 Node 194 pass、Python 108 OK、build 0、smoke PASS 20；重启工作台现场复验纯点击→输入两步成功（已复用中通客服窗口→核对点击目标→已点击→已输入 2 字→完成 2 步，无发送）。预防（规则化去向：测试用例）：`tests/workflow-run.test.ts` C98-1 锁定首次动作前绑定钩子、失败不执行动作与只读不调用；后续修改流程运行绑定或动作前置逻辑必须复跑该用例，并保留工作台真实流程复核。
 - 编号：D49-1（动作前自动绑定子项）；状态：已完成；剩余：真实动作不点击发送（安全约束）
 - 规则化去向：`tests/workflow-run.test.ts` C98-1
