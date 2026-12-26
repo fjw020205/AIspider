@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {existsSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs'
+import {existsSync,mkdirSync,mkdtempSync,readdirSync,readFileSync,rmSync,writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {dirname,join} from 'node:path'
 import * as api from '../src/dify.ts'
@@ -129,4 +129,34 @@ test('C69-4 清空调用记录并兼容旧记录拆分补算', t=>{
   assert.equal(clearModelCalls(target),false)
   setModelLog(undefined)
   assert.equal(clearModelCalls(),false)
+})
+
+test('C101-1 自动导出只保留最近 10 个 CSV 并清理更早导出', t=>{
+  const {root,target}=setup(t,[
+    JSON.stringify({at:'2026-12-22T10:00:00.000Z',service:'Dify',operation:'reply',endpoint:'https://api.dify.ai/v1/chat-messages',
+      input:'样本',durationMs:120,status:'ok'})
+  ])
+  const exportsDir=join(root,'exports')
+  mkdirSync(exportsDir,{recursive:true})
+  for(let i=1;i<=12;i++) writeFileSync(join(exportsDir,`model-calls-20000101-0000${String(i).padStart(2,'0')}.csv`),'old')
+  writeFileSync(join(exportsDir,'keep.txt'),'keep')
+  mkdirSync(join(exportsDir,'model-calls-20000101-000099.csv'))
+  const result=exportModelCalls(target)
+  assert.equal(result.rows,1)
+  assert.equal(result.removed,3)
+  assert.ok(existsSync(result.path))
+  const names=readdirSync(exportsDir,{withFileTypes:true}).filter(e=>e.isFile()&&/^model-calls-\d{8}-\d{6}\.csv$/.test(e.name))
+  assert.equal(names.length,10)
+  assert.ok(!existsSync(join(exportsDir,'model-calls-20000101-000001.csv')))
+  assert.ok(!existsSync(join(exportsDir,'model-calls-20000101-000002.csv')))
+  assert.ok(!existsSync(join(exportsDir,'model-calls-20000101-000003.csv')))
+  assert.ok(existsSync(join(exportsDir,'model-calls-20000101-000004.csv')))
+  assert.ok(existsSync(join(exportsDir,'keep.txt')))
+  assert.ok(existsSync(join(exportsDir,'model-calls-20000101-000099.csv')))
+  const other=join(root,'custom')
+  mkdirSync(other)
+  for(let i=1;i<=12;i++) writeFileSync(join(other,`model-calls-20000101-0000${String(i).padStart(2,'0')}.csv`),'old')
+  const explicit=exportModelCalls(target,join(other,'model-calls-20990101-000000.csv'))
+  assert.equal(explicit.removed,0)
+  assert.equal(readdirSync(other).filter(n=>n.endsWith('.csv')).length,13)
 })

@@ -1,4 +1,4 @@
-import {appendFileSync,existsSync,mkdirSync,readFileSync,renameSync,rmSync,writeFileSync} from 'node:fs'
+import {appendFileSync,existsSync,mkdirSync,readdirSync,readFileSync,renameSync,rmSync,statSync,writeFileSync} from 'node:fs'
 import {homedir} from 'node:os'
 import {dirname,join} from 'node:path'
 
@@ -235,6 +235,28 @@ function csvCell(value:string){
   return /[",\r\n]/.test(value)?'"'+value.replace(/"/g,'""')+'"':value
 }
 
+const MAX_EXPORTS=10
+const EXPORT_NAME=/^model-calls-\d{8}-\d{6}\.csv$/
+
+function pruneExports(dir:string,keep:string){
+  let removed=0
+  try {
+    const names=readdirSync(dir).filter(name=>{
+      if(!EXPORT_NAME.test(name)) return false
+      try { return statSync(join(dir,name)).isFile() } catch { return false }
+    }).sort().reverse()
+    for(const name of names.slice(MAX_EXPORTS)){
+      const path=join(dir,name)
+      if(path===keep) continue
+      try {
+        rmSync(path,{force:true})
+        removed++
+      } catch { /* 单个旧导出删除失败不影响本次导出 */ }
+    }
+  } catch { /* 目录不可读时跳过清理 */ }
+  return removed
+}
+
 export function exportModelCalls(file?:string,dest?:string){
   const path=file??target
   if(!path) throw Error('调用记录路径不可用，无法导出')
@@ -256,7 +278,8 @@ export function exportModelCalls(file?:string,dest?:string){
     ].map(csvCell).join(','))
   }
   writeFileSync(out,'\uFEFF'+lines.join('\r\n')+'\r\n','utf8')
-  return {path:out,rows:rows.length}
+  const removed=dest===undefined?pruneExports(dirname(out),out):0
+  return {path:out,rows:rows.length,removed}
 }
 
 export function sanitizeModelLogFile(file?:string){
