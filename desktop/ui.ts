@@ -5,6 +5,7 @@ import type {Snapshot} from '../src/loop.ts'
 import {latestMonitor} from '../src/monitorSnapshot.ts'
 import type {TaskRecord} from '../src/taskStore.ts'
 import {TASK_CONFIG_KEY,parseTaskConfig} from '../src/taskConfig.ts'
+import {LAST_FRAME_KEY,RUN_LOGS_KEY,parseFrame,parseLogs,serializeFrame,serializeLogs} from '../src/viewSnapshot.ts'
 import type {ModelCallRow,ModelCallSummary} from '../src/modelLog.ts'
 import {demoWorkflow,runWorkflow,validateWorkflow,type WorkflowActionOp,type WorkflowConditionOp,type WorkflowResult,type WorkflowStep} from '../src/workflow.ts'
 const api=window.desk
@@ -68,12 +69,16 @@ async function clearHistory(){
   historyConfirm.value=false
   try{
     const removed=await api.historyClear()
-    log(removed?'历史任务已清空':'没有可清空的历史任务')
     if(removed){
       flowResult.value=undefined
+      frame.value=undefined
+      logs.value=[]
+      writeLocal(RUN_LOGS_KEY,null)
+      writeLocal(LAST_FRAME_KEY,null)
       resetMonitor()
       if(!flowActive.value) state.value='待命'
     }
+    log(removed?'历史任务已清空':'没有可清空的历史任务')
   }catch{log('清空历史任务失败')}
   flowChecked.value=false
   await refreshHistory()
@@ -141,8 +146,10 @@ function choose(id:string){
   const entry=current()
   scenario.value='simulation' in entry&&entry.simulation?Object.keys(entry.simulation.scenarios)[0]:''
   state.value='待命'
-  log(`${entry.label} · 采集画面与文字仅留在本机内存`)
+  log(`${entry.label} · 采集画面与文字仅留在本机（不上传）`)
 }
+function readLocal(key:string){try{return localStorage.getItem(key)}catch{return null}}
+function writeLocal(key:string,value:string|null){try{ if(value===null) localStorage.removeItem(key); else localStorage.setItem(key,value)}catch{}}
 function saveTaskConfig(){
   try{
     localStorage.setItem(TASK_CONFIG_KEY,JSON.stringify({
@@ -153,6 +160,7 @@ function saveTaskConfig(){
 function restoreTaskConfig(list:Awaited<ReturnType<typeof api.businesses>>){
   let raw:string|null=null
   try{raw=localStorage.getItem(TASK_CONFIG_KEY)}catch{}
+  const savedLogs=readLocal(RUN_LOGS_KEY), savedFrame=readLocal(LAST_FRAME_KEY)
   const saved=parseTaskConfig(raw,list.map(entry=>entry.id))
   choose(saved.target??(list.find(entry=>entry.id==='zhongtong')??list[0]).id)
   if(saved.strategy) strategy.value=saved.strategy
@@ -160,7 +168,14 @@ function restoreTaskConfig(list:Awaited<ReturnType<typeof api.businesses>>){
   if(saved.order!==undefined) flowOrder.value=saved.order
   if(saved.turns!==undefined) flowTurns.value=saved.turns
   if(saved.timeout!==undefined) flowTimeout.value=saved.timeout
+  restoreView(savedLogs,savedFrame)
   void restoreMonitor()
+}
+function restoreView(rawLogs:string|null,rawFrame:string|null){
+  const restoredLogs=parseLogs(rawLogs,target.value)
+  if(restoredLogs.length) logs.value=restoredLogs
+  const restoredFrame=parseFrame(rawFrame,target.value)
+  if(restoredFrame) frame.value=restoredFrame as Frame
 }
 watch([target,strategy,flowGoal,flowOrder,flowTurns,flowTimeout],saveTaskConfig)
 async function restoreMonitor(){
@@ -188,6 +203,8 @@ async function check(name:string){
 const logs=ref<string[]>([]), markers=ref(true), speed=ref('2'), curve=ref('ease-in-out')
 const clock=(n:number)=>new Date(n).toLocaleTimeString('zh-CN',{hour12:false})
 function log(text:string){logs.value=[clock(Date.now())+'   '+text,...logs.value].slice(0,80)}
+watch([target,logs],()=>writeLocal(RUN_LOGS_KEY,serializeLogs(target.value,logs.value)))
+watch([target,frame],()=>writeLocal(LAST_FRAME_KEY,serializeFrame(target.value,frame.value)))
 let generation=0
 function halt(reason:string){
   generation++

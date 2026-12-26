@@ -1,3 +1,29 @@
+# AIspider｜T2 + M｜开发第90轮：D38-1 运行日志与最近实时画面跨重启恢复
+
+## 范围
+- 工作台把当前业务（target）的最近运行日志（最多 80 条、最新在前）与最近一帧实时画面（图片、标记、识别行、候选核对状态、方法、时间）保存在本机 localStorage；日志与画面分键保存，画面图片 base64 超过 1,500,000 字符时不写入。
+- 工作台页面/应用重启后，按上次业务读取匹配 target 的已保存日志与画面并恢复显示；不匹配、损坏或超限数据忽略；切换业务清空当前视图并保存新业务初始状态；清空历史时同时清除运行日志、画面与已保存视图。
+- 保留原有监控阶段/步骤/对话/结果/状态从任务历史恢复，不恢复进行中的流程、不自动继续或发送；界面提示改为「采集画面与文字仅留在本机（不上传）」。
+- 同步 README/WORK/spec/验证记录/problem/规格索引。
+
+## 不做
+- 不恢复进行中的流程或自动重试；不跨机器迁移、不加密视图缓存；不把全部历史帧或日志另存为磁盘文件；不改流程、采集、模型调用、数据库与权限；不上传任何画面或日志。
+
+## 验收
+- 单元测试：`node --test tests/view-snapshot.test.ts` 验证日志序列化/解析 target 匹配、80 条上限、坏 JSON/错业务返回空；画面序列化/解析完整往返、超限图片拒绝、坏数据/错业务/未知候选方向返回空。
+- Electron 冒烟：采集后确认运行日志与最近画面写入 localStorage；`wc.reload()` 后日志区显示重启前日志、实时画面显示重启前图片与标记、候选核对状态恢复；切换业务后清除上一业务保存的视图；清空历史后清空恢复内容（现有检查继续通过）。`npm.cmd run desktop:smoke` PASS 新增项且退出 0。
+- 全量 `npm.cmd test`、Python unittest、`npm.cmd run build` 全部通过。
+
+## 欠债
+- 先红：`node --test tests/view-snapshot.test.ts` 在模块未实现时输出 `ERR_MODULE_NOT_FOUND`（找不到 `src/viewSnapshot.ts`），退出 1；编写模块后首轮暴露测试构造日志顺序写反（`'日志 0' !== '日志 84'`），修正测试为新日志在前（与界面 `log()` 一致）后转绿。
+- 实现：新增 `src/viewSnapshot.ts` 纯解析/序列化模块：`RUN_LOGS_KEY=aispider.runLogs.v1`（最多 80 条、最新在前、按 target 匹配、坏数据返回空）、`LAST_FRAME_KEY=aispider.lastFrame.v1`（保存 time/image/marks/rows/candidates/method，图片 base64 超过 1,500,000 字符拒绝写入，未知候选方向/非法坐标/错业务/坏 JSON 忽略，marks/rows/candidates 各最多 500 项）。
+- `desktop/ui.ts`：`restoreTaskConfig` 在 `choose()` 前读取已保存键，按恢复后的 target 调用 `restoreView` 恢复日志与画面；新增 `watch([target,logs])`、`watch([target,frame])` 分键写入（避免日志变动重写大图）；切换业务沿用 `choose()` 清空并保存新业务初始日志/移除旧画面；清空历史成功后清空内存日志、画面与两个保存键再写「历史任务已清空」；提示文案改为「采集画面与文字仅留在本机（不上传）」。
+- 定向绿：`node --test tests/view-snapshot.test.ts` `# tests 2 # pass 2 # fail 0`（C90-1 日志上限/target 匹配/坏数据；C90-2 画面完整往返/超限拒绝/坏数据与未知方向忽略）。
+- Electron 冒烟（`npm.cmd run desktop:smoke`）：采集并核对候选后确认 `localStorage` 两个键均写入且 target 为 `zhongtong`、日志含 `UIA · 2 条结果`、画面含 2 行/2 标记/第 2 候选为「客服」；`wc.reload()` 后恢复日志区与实时画面图片/2 标记、候选显示 `候选 2 · 已核对对话 1`、提示含新文案；切换业务到记事本后保存键 target 变为 `notepad`、旧日志不含原采集行、画面键被移除；清空历史后保存的旧恢复日志与画面键均已清除。冒烟由 19 项增至 20 项（新增 `PASS restored logs and frame`）。
+- 变异：临时把 `desktop/ui.ts` 日志恢复改为 `if(false&&restoredLogs.length)`，重跑冒烟退出 1，报 `Error: 重启日志与画面恢复检查失败 {"ok":false,"step":"restore","logs":["…中通客服 · 采集画面与文字仅留在本机（不上传）"],"image":true,"markers":2}`；恢复后冒烟 20 项通过。
+- 全量回归：`npm.cmd test` `# tests 184 # pass 184 # fail 0`；`.\.venv\Scripts\python.exe -B -m unittest discover -s tests` `Ran 104 tests OK`；`npm.cmd run build` 退出 0；`npm.cmd run desktop:smoke` PASS 20。
+- 未做/保留：不恢复进行中的流程、不自动继续或发送；视图缓存仅本机 localStorage、不加密、不跨机器；不把全部历史帧/日志另存为磁盘文件；跨重启验证以 Electron 真实页面 `reload`（同一 userData localStorage）完成，未额外做整进程关闭再启动的真实桌面复验。
+
 # AIspider｜T2 + M｜开发第89轮：D36-1 输入回读不一致深究与诊断（无发送）
 
 ## 范围

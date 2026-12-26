@@ -18,6 +18,7 @@ import {classifyIssue,issueGuide} from '../src/safety.ts'
 import {reader,type Target,type Method} from './capture.ts'
 import {runWorkflowSession,validateWorkflowRun} from '../src/workflowRun.ts'
 import {createWorkflowStore,defaultWorkflowFile} from '../src/workflowStore.ts'
+import {LAST_FRAME_KEY,RUN_LOGS_KEY} from '../src/viewSnapshot.ts'
 
 const smoke=process.argv.includes('--smoke')
 const smokeUserData=join(tmpdir(),'aispider-smoke-userdata')
@@ -592,6 +593,10 @@ else app.whenReady().then(async()=>{
     find().click()
     for(let i=0;i<60&&!document.body.innerText.includes('历史任务已清空');i++) await wait(20)
     if(!document.body.innerText.includes('历史任务已清空')||!document.body.innerText.includes('暂无历史任务')) return {ok:false,step:'cleared'}
+    await wait(100)
+    const savedLogs=localStorage.getItem('${RUN_LOGS_KEY}')??''
+    const savedFrame=localStorage.getItem('${LAST_FRAME_KEY}')
+    if(savedLogs.includes('已从本机历史恢复上次监控与结果')||savedFrame!==null) return {ok:false,step:'view-cleared',savedLogs,savedFrame}
     const after=await window.desk.history()
     if(!Array.isArray(after)||after.length!==0) return {ok:false,step:'history'}
     if(!find()||!find().disabled) return {ok:false,step:'disabled'}
@@ -758,6 +763,42 @@ root.mainloop()`],{windowsHide:true,stdio:['ignore','pipe','inherit']})
   })()`)
   if(!review) throw Error('同文候选核对失败')
   console.log('PASS candidate review')
+  const savedView=await wc.executeJavaScript(`(async()=>{
+    await new Promise(r=>setTimeout(r,120))
+    const logs=localStorage.getItem('${RUN_LOGS_KEY}')
+    const frame=localStorage.getItem('${LAST_FRAME_KEY}')
+    if(!logs||!frame) return {ok:false,step:'stored',logs:!!logs,frame:!!frame}
+    const parsedLogs=JSON.parse(logs), parsedFrame=JSON.parse(frame)
+    if(parsedLogs.target!=='zhongtong'||parsedFrame.target!=='zhongtong') return {ok:false,step:'target',logTarget:parsedLogs.target,frameTarget:parsedFrame.target}
+    if(!parsedLogs.logs.some(line=>String(line).includes('UIA · 2 条结果'))) return {ok:false,step:'logs-content',sample:parsedLogs.logs.slice(0,3)}
+    if(!String(parsedFrame.image??'').startsWith('iVBORw0KGgo')||parsedFrame.rows?.length!==2||parsedFrame.marks?.length!==2||parsedFrame.candidates?.[1]?.side!=='客服') return {ok:false,step:'frame-content',image:!!parsedFrame.image,rows:parsedFrame.rows?.length,marks:parsedFrame.marks?.length,side:parsedFrame.candidates?.[1]?.side}
+    return {ok:true}
+  })()`)
+  if(!savedView.ok) throw Error('日志与画面保存检查失败 '+JSON.stringify(savedView))
+  await new Promise<void>((resolve,reject)=>{
+    const timer=setTimeout(()=>reject(new Error('页面重启超时')),5000)
+    wc.once('did-finish-load',()=>{clearTimeout(timer);resolve()})
+    wc.reload()
+  })
+  const restoredView=await wc.executeJavaScript(`(async()=>{
+    const wait=ms=>new Promise(r=>setTimeout(r,ms))
+    for(let i=0;i<100&&(!document.querySelector('select')||!document.body.innerText.includes('UIA · 2 条结果'));i++) await wait(20)
+    const logs=[...document.querySelectorAll('section.logs .scroll div')].map(el=>el.textContent??'')
+    const image=document.querySelector('.screen img')
+    const markers=document.querySelectorAll('.screen .shot i')
+    const text=document.body.innerText
+    if(!logs.some(line=>line.includes('UIA · 2 条结果'))||!image||!String(image.getAttribute('src')).startsWith('data:image/png;base64,iVBORw0KGgo')||markers.length!==2) return {ok:false,step:'restore',logs:logs.slice(0,3),image:!!image,markers:markers.length}
+    if(!text.includes('候选 2 · 已核对对话 1')) return {ok:false,step:'candidate',snapshot:text.slice(0,300)}
+    if(!text.includes('采集画面与文字仅留在本机（不上传）')) return {ok:false,step:'wording',snapshot:text.slice(0,200)}
+    const select=document.querySelector('select')
+    select.value='notepad'; select.dispatchEvent(new Event('change')); await Promise.resolve(); await wait(150)
+    const nextLogs=JSON.parse(localStorage.getItem('${RUN_LOGS_KEY}')??'{}')
+    const nextFrame=localStorage.getItem('${LAST_FRAME_KEY}')
+    if(nextLogs.target!=='notepad'||(nextLogs.logs??[]).some(line=>String(line).includes('UIA · 2 条结果'))||nextFrame!==null) return {ok:false,step:'switch', target:nextLogs.target, frame:nextFrame}
+    return {ok:true}
+  })()`)
+  if(!restoredView.ok) throw Error('重启日志与画面恢复检查失败 '+JSON.stringify(restoredView))
+  console.log('PASS restored logs and frame')
   const probe=worker()
   try {if(await probe.call('ping')!=='就绪') throw Error('worker 未就绪')} finally {probe.close()}
   console.log('PASS Vue + isolated preload + worker ping')
