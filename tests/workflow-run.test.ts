@@ -104,6 +104,26 @@ test('操作前逐次检查控制状态，停止后不执行动作', async()=>{
   assert.equal(calls.filter(x=>x.startsWith('act:')).length,1)
 })
 
+test('C98-1 首次点击/输入前仅调用一次 beforeAct，失败时不执行动作', async()=>{
+  const {calls,deps:d}=deps({
+    beforeAct:async()=>{calls.push('bind')},
+    act:async(op)=>{calls.push('act:'+op); return true}
+  })
+  const result=await runWorkflowSession({steps:[clickStep,inputStep],mode:'operate',confirmed:true},d)
+  assert.equal(result.steps,2)
+  assert.deepEqual(calls.filter(x=>x==='bind'||x.startsWith('act:')),['bind','act:click','act:input'])
+  let acted=0
+  const failed=deps({
+    beforeAct:async()=>{throw Error('绑定目标窗口失败')},
+    act:async()=>{acted++; return true}
+  })
+  await assert.rejects(()=>runWorkflowSession({steps:[clickStep],mode:'operate',confirmed:true},failed.deps),/绑定目标窗口失败/)
+  assert.equal(acted,0)
+  const readonly=deps({beforeAct:async()=>{readonly.calls.push('bind')}})
+  await runWorkflowSession({steps:[readStep,waitStep],mode:'read'},readonly.deps)
+  assert.ok(!readonly.calls.includes('bind'))
+})
+
 test('wait 分段等待并响应控制状态，不阻塞停止', async()=>{
   const events:string[]=[]
   let check=0

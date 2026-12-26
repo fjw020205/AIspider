@@ -7,6 +7,7 @@ export type WorkflowRunDeps={
   read:(args:Record<string,unknown>)=>unknown|Promise<unknown>
   model:(prompt:string)=>unknown|Promise<unknown>
   act:(op:'click'|'input',args:Record<string,unknown>)=>unknown|Promise<unknown>
+  beforeAct?:()=>void|Promise<void>
   sleep?:(ms:number)=>void|Promise<void>
   control?:{checkpoint:()=>void|Promise<void>}
   log?:(message:string)=>void
@@ -117,6 +118,7 @@ function normalizeActArgs(op:'click'|'input',args:Record<string,unknown>):Record
 
 export async function runWorkflowSession(input:unknown,deps:WorkflowRunDeps):Promise<WorkflowResult>{
   const config=validateWorkflowRun(input)
+  let prepared=false
   const sleep=deps.sleep??((ms:number)=>new Promise<void>(resolve=>setTimeout(resolve,ms)))
   const wait=async(args:Record<string,unknown>)=>{
     let remaining=typeof args.timeoutMs==='number'?args.timeoutMs:1000
@@ -135,6 +137,10 @@ export async function runWorkflowSession(input:unknown,deps:WorkflowRunDeps):Pro
       if(op==='click'||op==='input'){
         if(config.mode!=='operate') throw Error('只读模式禁止点击或输入操作')
         if(config.confirmed!==true) throw Error('操作模式需人工确认当前窗口与步骤')
+        if(!prepared){
+          await deps.beforeAct?.()
+          prepared=true
+        }
         return deps.act(op,normalizeActArgs(op,args))
       }
       throw Error(`不支持的固定操作：${String(op)}`)

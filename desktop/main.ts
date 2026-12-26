@@ -316,6 +316,7 @@ else app.whenReady().then(async()=>{
         const local=worker()
         wf={control}; driver=local
         void (async()=>{
+          let bound=false
           try {
             const plugin=apps.get(name)
             const read=async(args:Record<string,unknown>)=>{
@@ -324,6 +325,7 @@ else app.whenReady().then(async()=>{
                 catalog={get:(id:string)=>id===name?{...plugin,area:args.area}:apps.get(id)}
               }
               const frame=await reader(local,name,method as Method,log,catalog,'reuse-only')()
+              bound=true
               log(`真实读取完成 · ${frame.method} · ${frame.rows.length} 条`)
               return frame.rows.map(row=>row.text).join('\n')
             }
@@ -358,7 +360,12 @@ else app.whenReady().then(async()=>{
               log(`已输入 · ${String(args.text).length} 字`)
               return true
             }
-            const result=await runWorkflowSession(config,{read,model,act,control,log})
+            const beforeAct=async()=>{
+              if(bound) return
+              await plugin.bind(local,log,'reuse-only')
+              bound=true
+            }
+            const result=await runWorkflowSession(config,{read,model,act,beforeAct,control,log})
             emit({kind:'result',result,control:control.state()})
           } catch(error) {
             const message=error instanceof Error?error.message:String(error)

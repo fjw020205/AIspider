@@ -1,5 +1,9 @@
  # AIspider 问题记录
 
+2026-12-26｜开发98（无读取前置步骤的点击/输入流程未绑定目标窗口就执行，现场复验暴露）｜真实工作台复验中，仅含点击与输入步骤的流程执行时 `find` 直接返回「前台窗口改变，已停止」，原因是工作台真实运行只在 `read` 的 reader 里绑定目标，act 路径未绑定，`local.call('find')` 在没有窗口句柄时触发守卫。处理：`src/workflowRun.ts` `WorkflowRunDeps` 新增可选 `beforeAct`，`runWorkflowSession` 在首次 click/input 动作前调用一次，失败直接中止且不执行动作；`desktop/main.ts` 传入 `beforeAct`，若读取步骤未成功绑定则调用当前业务 `plugin.bind(local,log,'reuse-only')`，并在读取成功后设置已绑定避免重复绑定。验证：`tests/workflow-run.test.ts` C98-1 先红（实际动作序列缺少 bind，初始化 beforeAct 失败时动作仍执行），实现后绿；变异删除 beforeAct 调用后 C98-1 恢复失败；全量回归 Node 194 pass、Python 108 OK、build 0、smoke PASS 20；重启工作台现场复验纯点击→输入两步成功（已复用中通客服窗口→核对点击目标→已点击→已输入 2 字→完成 2 步，无发送）。预防（规则化去向：测试用例）：`tests/workflow-run.test.ts` C98-1 锁定首次动作前绑定钩子、失败不执行动作与只读不调用；后续修改流程运行绑定或动作前置逻辑必须复跑该用例，并保留工作台真实流程复核。
+- 编号：D49-1（动作前自动绑定子项）；状态：已完成；剩余：真实动作不点击发送（安全约束）
+- 规则化去向：`tests/workflow-run.test.ts` C98-1
+
 2026-12-26｜开发97（OCR 自适应路径没有列内方向提示与触边裁切标记，D33-1 留债）｜UIA 气泡路径有 `col`/`hint`/`clipped` 几何校验，OCR 路径只返回文本与中心坐标 `x/y`，自适应 OCR 仅补 `col`，既不能给下游方向提示，也无法在文字被历史区域边缘裁切时触发 `readChecked` 有界重试。处理：`python/desktop.py` `recognize` 输出归一化识别框 `box`（低分过滤保持）；`vision(area)` 将 `box` 映射到窗口坐标；新增 `ocr_geometry` 在带 layout 的自适应 OCR 路径补充 `col`、`hint`（列内 <=.45 客服、>=.55 我方、中间不标）和触历史区域边缘 0.1% 容差的 `clipped:true`；非自适应 OCR 不传 layout 保持原样。验证：C97-1/2/3 先红（缺 box、未映射、hint 全为 None）后绿，C97-4 保持；变异把 clipped 固定 False 后 C97-3 报 AssertionError；Python Ran 108 OK、Node 193 pass、build 0。预防（规则化去向：测试用例）：`tests/test_adaptive.py` AdaptiveOcrGeometry C97-1..4 锁定识别框生成/映射、自适应 hint+clip 与非自适应不增字段；后续修改 OCR 识别或坐标映射必须复跑；触边判定基于识别框近似，需真实页面观察误报。
 - 编号：D33-1（OCR 几何子项）；状态：部分完成；剩余：文字完整但气泡被裁无法识别、非自适应 OCR 无列几何、无 Text 无 messageGroup 页面、瞬态 clipped 重试真实触发、真实非最大化窗口现场复验
 - 规则化去向：`tests/test_adaptive.py` C97-1/C97-2/C97-3/C97-4
