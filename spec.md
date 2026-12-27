@@ -1,3 +1,30 @@
+# AIspider｜T2 + M｜开发第113轮：成本与可观测性收口（trace 关联、预算护栏、脱敏/保留、工作台观测面板）
+
+## 范围
+- 模型调用记录新增可选 `traceId/taskId/phase`，旧记录兼容；CSV 导出在末尾追加 `TraceId/TaskId/阶段` 三列；原有 `summary` 形状与「估算（非账单）」计费口径不变。
+- 新增本机链路事件文件 `trace-events.jsonl`（默认与模型调用记录同目录，可用 `TRACE_EVENT_LOG` 覆盖），记录任务开始/结束、建议草稿的 RAG 检索与草稿结果；通过 `traceId/taskId` 与模型调用关联。
+- 建议草稿入口生成 `traceId`，`suggestDraft` 写 RAG 检索与草稿结果事件，模型调用记录带同一 `traceId/taskId/phase`；自动流程任务记录 `traceId` 并写入任务历史，Dify 回复模型调用关联任务 trace。
+- 观测聚合：`readObservability` 返回最近调用、P95 延迟、成功率、按服务/操作聚合、最近调用链（trace 事件 + 模型调用）与预算状态；工作台 `desk.modelCalls` 改为返回该观测视图。
+- 预算护栏：支持 `MODEL_BUDGET_DAILY_CNY`（单日估算费用上限）与 `MODEL_BUDGET_TASK_CNY`（单任务/单 trace 上限）；在模型调用前检查，达到上限则写 `blocked` 记录并拒绝发请求；未设置时不限制。
+- 脱敏与保留：`sanitizeCallText` 增加图片 `data:image/...;base64,...` 脱敏；trace 事件同样脱敏；模型日志与 trace 事件超过阈值（`OBS_LOG_MAX_BYTES` 默认 2MB、`OBS_LOG_MAX_ROWS` 默认 3000）自动裁剪旧行；「脱敏历史」「清空记录」同时作用于模型日志与 trace 事件。
+- 工作台「模型调用监控」升级为「成本与可观测性」面板：保留原指标文本与三个操作按钮、不新增按钮/输入框；采用 KPI 磁贴、预算进度条、按操作聚合、可展开调用链、最近调用列表，面板内容区域可滚动，避免文字堆积。
+- 同步更新 README、WORK、problem.md、测试报告、验证记录、规格索引；新增/调整测试并按先红后绿、变异验证、全量回归、CI、ops:check 收尾。
+
+## 不做
+- 不做服务商账单对账/账单 API 接入，不改变本地单价估算公式与「估算（非账单）」标记；不引入外部监控/OTel/新依赖；不改识别、发送、流程安全策略与视觉默认关闭策略；不新增工作台按钮或输入框；不处理其他欠债与已知边界。
+
+## 验收
+- 先红测试（新增 `tests/observability.test.ts` 与相关用例）：trace 字段写入/读取/CSV、trace 事件与观测聚合、预算拦截不发起网络请求、图片 base64 脱敏、日志自动裁剪、建议草稿 trace 事件、Dify 回复 trace 透传在实现前失败，实现后全过。
+- `writeModelLog` 写入 `traceId/taskId/phase` 后 `readModelCalls` 能读回，CSV 末尾含 `TraceId,TaskId,阶段` 且值正确；`sanitizeCallText` 将 `data:image/png;base64,...` 替换为 `[图片已省略]`，不残留 base64。
+- `readObservability` 返回 `metrics.p95DurationMs`、`metrics.successRate`、`groups`（按服务/操作）、`traces`（同一 trace 的 RAG/模型/草稿事件按时间排列）与 `budget`；空日志返回零值结构不报错。
+- 预算护栏：设置 `MODEL_BUDGET_DAILY_CNY` 低于已有日志费用时，`workflowModel`/`conversation` 不调用 `fetch`、抛错含「预算超限」、写入 `status:'blocked'` 且 `cost:0` 的记录；设置 `MODEL_BUDGET_TASK_CNY` 时按同一 trace 累计拦截；未设置预算时既有调用行为不变。
+- 保留：设置较小的 `OBS_LOG_MAX_BYTES`/`OBS_LOG_MAX_ROWS` 后连续写入只保留最近行；`sanitizeTraceLogFile` 能重写敏感 detail 并丢弃坏行；清空同时删除模型日志与 trace 事件。
+- `suggestDraft` 带 `traceId/taskId` 时写入 `rag`/`draft` 事件（拒答为 blocked、成功为 ok），模型调用记录带同一 trace；`conversation(trace)` 写出的模型记录含 trace 字段。
+- 工作台 UI：保留「模型调用监控」「调用 2 次」「估算费用 ¥0.0010」「输入 700 / 300 Token · 缓存命中 200 / 推理 50」等既有文本，侧栏按钮数/输入框数不增加；面板内容区可滚动且无横向溢出；`desktop:smoke` PASS 22；全量 Node / Python / build / eval --check / ops:check 通过；变异验证先红后绿；CI success；工作区干净。
+
+## 欠债
+- 预算为调用前阈值拦截，不预估单次调用费用；Dify 工作流仍只返回总量 token，费用仍为本地估算不对账；trace 事件仅覆盖建议草稿与自动流程回复，视觉/流程编排等调用仍按模型日志聚合但不强制 trace；原有 D104-1 真实中通人工客服会话复验、D46-1 剩余、D50-1 第二台机器；已知边界：真实客服分布评测、历史 15:11 根因、D50-2、D30-1、D38-1、多显示器、D25、Agentic RAG 不做；D44-1 费用不对账边界保留，本轮完成成本与可观测性收口（B）。
+
 # AIspider｜T2 + M｜开发第112轮：D47-1 远程视觉真实联调与健壮解析（DeepSeek V4.1-Flash / deepseek-flash）
 
 ## 范围

@@ -52,7 +52,7 @@ python -m venv .venv
 
 - **启动自动流程**：`npm.cmd run desktop` → 选择「中通客服」，在右侧「自动流程」填写咨询目标、可选快递单号、最大轮次（1–50）、回复超时（秒，5–300），识别策略沿用既有下拉（自动/UIA/OCR），点击「开始流程」。流程运行时日志与状态实时刷新，可暂停/继续、停止、人工接管；「实时执行监控」显示当前状态、执行步骤、识别区域（X/Y 范围与策略）与对话记录，结束后显示结果、转人工次数、模型调用次数与已发送消息。Dify 密钥仅在主进程读取，不传入渲染层；任务配置（业务/策略/目标/单号/轮次/超时）保存在本机并在重启后恢复，监控/对话/结果从本机历史恢复，运行日志与最近画面也跨整进程重启恢复（渲染层写入后约 300 毫秒内请求主进程立即落盘，强制结束进程一般不再丢最近日志/画面；仅写入后约 300 毫秒内强杀可能丢最后一次写入，正常关闭窗口即时落盘，见 D38-1）；不恢复进行中的流程，也不自动继续或发送。
 - **历史任务与断点恢复**：任务历史保存到本机 `%LOCALAPPDATA%\AIspider\zhongtong\tasks.json`（`FLOW_TASK_STORE` 可覆盖，原子写，最多 20 条，不写密钥/密码/截图、不上传）；重启时上次运行中的任务标为「异常退出 · 待核对」，「历史任务与断点恢复」区可查看状态、阶段、执行步骤、对话、已发送、结果或错误，勾选「我已核对当前客服页面与对话」并点击「继续上次任务」后按历史配置与断点续跑（不重复开场、不重复已发咨询、转人工总次数不超过 3、轮次延续上限）。历史任务区提供「清空历史」按钮，需二次点击确认（首次仅改为「再点确认清空历史」不删除），任务运行中或检测中禁用，清空不可恢复且不自动执行。
-- **模型调用监控**：「模型调用监控」区汇总调用次数、成功/拦截/错误数、Token（含输入/输出 Token）、估算费用与平均耗时，并展示最近调用摘要；随启动、测试连接、流程结束及导出/脱敏/清空操作后刷新。调用记录写入 `%LOCALAPPDATA%\AIspider\zhongtong\model-calls.jsonl`（`MODEL_CALL_LOG` 可覆盖），每次模型调用的输入/输出/错误在写入与读取时脱敏（密钥、Bearer、凭据字段、订单号、手机号、证件号、单号），单字段截断 1000 字符；服务返回 `prompt_tokens`/`completion_tokens` 时分别记录输入/输出 Token 并按输入/输出单价计费（默认 Dify ¥1/百万、DeepSeek ¥2/百万，可用 `DIFY_PRICE_PER_MILLION`、`DEEPSEEK_PRICE_PER_MILLION` 或 `*_INPUT_PRICE_PER_MILLION`、`*_OUTPUT_PRICE_PER_MILLION` 覆盖），未返回拆分或仅有总量时按总 Token 估算，仅作估算不代表账单。监控区提供「导出 CSV」（脱敏记录导出到日志同目录 `exports/model-calls-<本地时间>.csv`，UTF-8 BOM 可直接用表格打开）、「脱敏历史」（重写历史文件为脱敏有效行并丢弃坏行）、「清空记录」（删除调用记录文件）；脱敏与清空需二次点击确认（首次点击仅把按钮改为「再点确认脱敏/清空」），任务运行中禁用，导出只读随时可用。
+- **模型调用监控与成本可观测性**：「模型调用监控」区汇总调用次数、成功/拦截/错误数、Token（含输入/输出 Token）、估算费用与平均耗时，并展示最近调用摘要；开发113 起升级为「成本与可观测性」卡片：保留原指标与「导出 CSV」「脱敏历史」「清空记录」3 个按钮，新增 P95 耗时、成功率、预算护栏（单日/单任务进度条，未设置时显示「未设置预算上限」）、按操作聚合 Top5、可折叠调用链（合并模型调用与 trace 事件）与最近调用；内容区 `.obs-scroll` 垂直滚动（最高 420px、无横向溢出），不新增按钮/输入框；随启动、测试连接、流程结束及导出/脱敏/清空操作后刷新。调用记录写入 `%LOCALAPPDATA%\AIspider\zhongtong\model-calls.jsonl`（`MODEL_CALL_LOG` 可覆盖），每次调用可带 `traceId/taskId/phase`（CSV 末尾追加 `TraceId,TaskId,阶段`）；同目录新增 `trace-events.jsonl`（`TRACE_EVENT_LOG` 可覆盖）记录 task/rag/draft/vision 事件，建议草稿（RAG 检索→模型→草稿）与自动流程（任务启动→Dify 回复→任务结束）按 `traceId` 串联。每次模型调用的输入/输出/错误在写入与读取时脱敏（密钥、Bearer、凭据字段、订单号、手机号、证件号、单号、图片 `data:image/...;base64,...` → `[图片已省略]`），单字段截断 1000 字符；模型与 trace 日志超过 `OBS_LOG_MAX_BYTES`（默认 2,000,000）时保留最后 `OBS_LOG_MAX_ROWS`（默认 3000）行原子裁剪。可选预算护栏 `MODEL_BUDGET_DAILY_CNY`（单日）/`MODEL_BUDGET_TASK_CNY`（单任务）在调用前检查，达到上限写 `blocked` 记录且不发请求，未设置不限制。服务返回 `prompt_tokens`/`completion_tokens` 时分别记录输入/输出 Token 并按输入/输出单价计费（默认 Dify ¥1/百万、DeepSeek ¥2/百万，可用 `DIFY_PRICE_PER_MILLION`、`DEEPSEEK_PRICE_PER_MILLION` 或 `*_INPUT_PRICE_PER_MILLION`、`*_OUTPUT_PRICE_PER_MILLION` 覆盖），未返回拆分或仅有总量时按总 Token 估算，仅作估算不代表账单，预算护栏也不是服务商账单对账。监控区提供「导出 CSV」（脱敏记录导出到日志同目录 `exports/model-calls-<本地时间>.csv`，UTF-8 BOM 可直接用表格打开）、「脱敏历史」（重写历史文件为脱敏有效行并丢弃坏行，同时覆盖 trace 日志）、「清空记录」（删除调用记录与 trace 日志）；脱敏与清空需二次点击确认（首次点击仅把按钮改为「再点确认脱敏/清空」），任务运行中禁用，导出只读随时可用。
 - **异常处理**：自动流程发送、读取、等待或模型判断抛错时安全暂停并标为「待人工接管」，不自动重试、不重复发送，保留目标页前台；按页面变化、登录失效、网络异常、识别不确定、人工接管五类展示原因与处理建议，任务记录保留分类与建议。真实客服边界：用户已授权可多次真实测试（2026-12-25），仍只发送正常咨询文本、失败不自动重发、禁止刷屏；人工服务时间 8:30–21:00 外收到非人工提示立即停止不重发；`--control` 交互按键请本人在真实终端单次复核。
 - **通用执行引擎与插件**：通用执行引擎位于 `src/engine.ts`，提供窗口定位、识别（UIA/OCR 自动回退）、点击、输入、等待与独立校验；中通自动流程与记事本只读示例已复用，单独回归 `node --test tests/engine.test.ts`。业务插件配置与流程注册位于 `desktop/apps.ts`，采集按插件 `capture` 配置驱动、流程经 `runBusinessFlow` 调度、界面与主进程不再写死具体业务标识，单独回归 `node --test tests/plugin.test.ts`。专用浏览器启动时只最大化一次，已最大化不重复操作；后续定位/绑定不会先把中通窗口还原成普通窗口。
 - **可视化流程编排**：工作台顶栏「流程编排」提供可视化步骤编辑、离线试运行与真实运行：以步骤块组合固定操作（读取/点击/输入/等待）、条件判断、循环与模型调用，可选示例模板、向根/条件分支/循环体添加步骤、上移/下移/删除与编辑字段；执行前校验非法配置，模型输出只保存为变量不执行；「离线试运行」仅用本地示例适配器；真实运行支持只读与操作两种模式，操作模式必须勾选人工确认，点击/输入前复核目标与输入框标识，运行中禁用编辑、可停止，结束后自动回工作台；读取/等待调用真实设备适配器，模型调用真实 Dify/DeepSeek（只读模式已用记事本 OCR 验收；操作模式已在单次授权下对真实中通客服完成一次流程验证：输入正常咨询→核对并点击「发送」→回读客服回复，读取用对话区、动作走插件动作区 `actArea`；并在真实记事本完成操作模式 7 步验收：输入 30 字、状态栏列号更新、核对并点击 Edit 控件，另验证输入框非空与点击目标缺失拒绝；记事本绑定声明 `dirtyMark` 允许修改后标题前加 `*`）；流程定义保存在 `%LOCALAPPDATA%\AIspider\workflows.json`（`AISPIDER_WORKFLOW_FILE` 可覆盖，原子写，最多 50 个），支持保存、加载、删除。单独回归：`node --test tests/workflow.test.ts tests/workflow-run.test.ts tests/workflow-store.test.ts tests/workflow-model.test.ts`。
@@ -70,13 +70,13 @@ python -m venv .venv
 
 | 检查项 | 命令 | 最近实际结果 |
 | --- | --- | --- |
-| Node 全量单测 | `npm.cmd test` | 209 pass / 0 fail（开发104：新增 suggest 8 + flow-endings 6） |
+| Node 全量单测 | `npm.cmd test` | 220 pass / 0 fail（开发113：新增 `tests/observability.test.ts` 6 用例） |
 | 发布与巡检定向单测 | `node --test tests/release.test.ts` | 6 pass / 0 fail |
 | Python 单测 | `.\.venv\Scripts\python -B -m unittest discover -s tests` | `Ran 124 tests OK`（开发111：test_rag 15 + test_resume 58） |
 | 离线检索评测 | `.\.venv\Scripts\python -B python\rag.py eval --check` | `{"ok": true}`；hybrid Recall@3 100.0% / Hit@1 96.2% / 全期望 100.0%（multi 12/12） / 未覆盖拒答率 100.0%（34/34） / 误拒 0.0% / 9.40ms（开发111，bge-small-zh-v1.5-onnx-int8，eval-v3 87 条）；`AISPIDER_EMBEDDER=hash` 回退门禁通过（Hit@1 92.5%） |
 | 构建 | `npm.cmd run build` | 退出 0 |
-| 桌面冒烟 | `npm.cmd run desktop:smoke` | PASS 22（开发107 复跑，含 `knowledge suggest draft`） |
-| 项目巡检 | `npm.cmd run ops:check` | `PASS 7 / SKIP 0`（开发107 最终提交后实测） |
+| 桌面冒烟 | `npm.cmd run desktop:smoke` | PASS 22（开发113 复跑，含 `model call monitor` 扩展断言与 `knowledge suggest draft`） |
+| 项目巡检 | `npm.cmd run ops:check` | `PASS 7 / SKIP 0`（开发113 最终提交后实测） |
 | GitHub Actions CI | 推送到 `main` 触发 `.github/workflows/ci.yml` | `test` 任务 PASS（构建 + Node 209 + Python 124 + RAG eval gate；开发111 运行 `52134652286` success；首跑 `52133978590` success，回填文档后的 `52134270226` 因 int8 向量跨平台逐元素相等断言失败，改为余弦 ≥0.999 容差后通过）；`v*` 标签发布任务已真实触发并 PASS：`v1.0.1` 标签运行 `51918205421` 的 `test`（1m19s）与 `release`（1m12s）均 success，生成 `AIspider-release.zip` 并创建 Release `v1.0.1`；首次标签运行 `51916294056` 因 release 未先构建 `dist` 导致 C26-5 失败，已修复并移动未成功发布的标签后重跑通过 |
 | 发布包生成 | `npm.cmd run release` | 退出 0，`--no-runtime` 生成 `release/AIspider-1.0.1/`（构建退出 0 / Node 182 / Python 102 通过，桌面冒烟按 `--skip-smoke` 跳过）并同步 `docs/测试报告.md`；同脚本本地包核对 `AIspider.cmd`、`dist/main.mjs`、`config/release.json` 版本 1.0.1、`RELEASE_NOTE.md`、`test-report.md`；完整复制运行时包隔离启动见开发62 |
 
@@ -86,7 +86,14 @@ python -m venv .venv
 .\.venv\Scripts\python tests\desktop.py
 ```
 
-### 本轮（开发111）先红与反向验证
+### 本轮（开发113）先红与反向验证
+
+- 成本与可观测性收口：模型日志新增可选 `traceId/taskId/phase`（CSV 追加 `TraceId,TaskId,阶段`），新增 `trace-events.jsonl`（`TRACE_EVENT_LOG` 可覆盖）记录 task/rag/draft/vision 事件；建议草稿（RAG→模型→草稿）与自动流程（任务启动→Dify 回复→任务结束）按 `traceId` 串联；写入/读取脱敏新增图片 base64 → `[图片已省略]`；超阈值自动裁剪旧行（`OBS_LOG_MAX_BYTES` 默认 2,000,000 / `OBS_LOG_MAX_ROWS` 默认 3000）；预算护栏 `MODEL_BUDGET_DAILY_CNY`/`MODEL_BUDGET_TASK_CNY` 调用前拦截并写 `blocked`，未设置不限制；工作台监控区升级为「成本与可观测性」卡片（P95、成功率、预算进度条、按操作 Top5、折叠调用链、最近调用，`.obs-scroll` 最高 420px 垂直滚动无横向溢出，不新增按钮/输入框）；费用仍标「估算（非账单）」，不对账。
+- 先写测试：新增 `tests/observability.test.ts` 6 用例后首跑 `node --test tests/observability.test.ts` 因缺 `src/observability.ts` 先红；实现后 6 pass。
+- 变异反向验证 2 项：`dify.ts` 预算拦截条件改为 `false&&` → C113-3 fail（未拦截并实际发起 fetch）；`suggest.ts` trace 事件写入条件改为 `false&&` → C113-5 fail（缺少 rag 事件）；恢复后均绿。
+- 详细先红/绿输出、变异、回归与自检清单见 [验证记录.md](验证记录.md)。
+
+### 开发111 先红与反向验证（历史）
 
 - 接入本地 bge-small-zh-v1.5 ONNX int8（工作区 `Credit Identification` 模型导出，24MB + tokenizer.json，放 `knowledge/models/bge-small-zh-v1.5/`，离线、不引 torch/transformers）。
 - 先写测试：`tests/test_rag.py` 新增 `default_embedder`、缺模型回退哈希、q45 拒答与多意图 q27/q34/q70/q73 断言后首跑 `FAILED (errors=4)`（`default_embedder`/`DEFAULT_MODEL_PATH` 等缺失）；实现 `OnnxBgeEmbedder`、`default_embedder`、`load_vectors`、子查询语义 Top1 优先与阈值 0.53 后 test_rag 15 pass。
@@ -149,6 +156,7 @@ python -m venv .venv
 
 | 优先级 | 编号 | 欠债内容 | 影响 | 状态与后续 |
 | --- | --- | --- | --- | --- |
+| P2 | D113-1 | 开发113 完成成本与可观测性收口：模型日志新增可选 `traceId/taskId/phase`（CSV 末尾追加 `TraceId,TaskId,阶段`），新增同目录 `trace-events.jsonl`（`TRACE_EVENT_LOG` 可覆盖）记录 task/rag/draft/vision 事件；建议草稿（RAG→模型→草稿）与自动流程（任务启动→Dify 回复→任务结束）按 `traceId` 串联；写入与读取脱敏新增图片 `data:image/...;base64,...` → `[图片已省略]`；模型与 trace 日志超阈值自动保留最后 `OBS_LOG_MAX_ROWS` 行（`OBS_LOG_MAX_BYTES` 默认 2,000,000 / `OBS_LOG_MAX_ROWS` 默认 3000）；可选预算护栏 `MODEL_BUDGET_DAILY_CNY`/`MODEL_BUDGET_TASK_CNY` 调用前拦截并写 `blocked`、不发请求，未设置不限制；观测视图输出 P95 耗时、成功率、按操作分组 Top5、调用链、事件与预算状态；工作台监控区升级为「成本与可观测性」卡片（保留原指标与 3 个按钮，新增 P95/成功率/预算进度条/按操作/折叠调用链/最近调用，`.obs-scroll` 最高 420px 垂直滚动且无横向溢出，不新增按钮/输入框）；先红 `tests/observability.test.ts` 缺模块 → 6 pass；变异 2 项（预算拦截条件改 `false&&`、trace 事件写入条件改 `false&&`）先红后恢复绿；Node 220 / Python 124 / eval --check ok / build 0 / smoke PASS 22 | 调用链可追踪、预算可护栏、日志可脱敏裁剪，监控页面信息分层且可滚动；费用仍为本地估算不对账 | 已完成（开发113）；D44-1 费用不对账仍为已知边界 |
 | P1 | D112-1 | 开发112 完成 D47-1 远程视觉真实联调与健壮解析：`VISION_MODEL` 可配置默认 `deepseek-flash`（界面称 DeepSeek V4.1-Flash；`v4.1-flash` 非 DeepSeek 可用模型 ID），请求带 `stream:false` 与 DeepSeek `thinking:{type:'disabled'}`；兼容 JSON 对象 `{"items":[...]}`、数组、单对象与 markdown 代码块包裹，统一校验 ≤100 项、`text` 字符串、`x/y` 0–1，异常报「视觉结果无效」；调用写入模型记录（`operation:'vision'`，记录服务/端点/固定输入说明/输出/耗时/token/状态，不记录图片 base64）；仅显式 `--vision` 且控件与本地 OCR 均无文字时调用，默认关闭；使用已提供 DeepSeek 密钥真实联调 `deepseek-flash` 多模态接口，`readText(..., vision=true, adaptive=true)` 返回「客服消息 12345」并完成自适应坐标映射（日志 `DeepSeek / vision / ok / 961ms / 274 tokens`，无密钥与图片泄漏）；先红 4 用例失败 → target.test 43 pass / Node 214；变异 3 项（默认模型回退、关闭 JSON 提取、关闭成功记录）均先红后绿；Python 124 / eval --check ok / build 0 / smoke PASS 22 | 远程视觉从「未真实联调」变为可用并有真实证据；仍仅用于只读/人工核对路径，不自动回复 | 已完成（开发112）；D47-1 关闭 |
 | P2 | D111-1 | 开发111 完成神经 embedding 已知边界升级：从工作区本地 `bge-small-zh-v1.5` 导出 int8 ONNX（24MB）并接入 `python/rag.py`，纯 Python WordPiece 读取 `tokenizer.json`，默认 bge、缺模型/onnxruntime 回退哈希（`AISPIDER_EMBEDDER=hash` 强制回退）；`load_vectors` 按 embedder/语料版本加载已保存向量；多意图保留各子查询语义 Top1；重建 `knowledge/vectors.json`（512 维）与评测报告；`config/release.json` 纳入知识库与模型，`requirements.txt` 显式加 onnxruntime；先红 `errors=4` → test_rag 15 / Python 124；变异 2 项均先红后绿；eval-v3 87 条 hybrid Recall@3 100.0% / Hit@1 96.2% / 全期望 100.0% / 拒答 100.0% / 误拒 0.0% / 9.40ms（vector Hit@1 96.2%，hash 回退门禁 Hit@1 92.5%）；Node 209 / build 0 / smoke PASS 22 / ops PASS 7 / SKIP 0 | 本地检索由哈希升级为离线神经语义向量，未引入外部服务；模型约 24MB 进仓库与发布包 | 已完成（开发111）；神经 embedding 边界关闭，真实客服分布评测仍为已知边界 |
 | P2 | D110-1 | 开发110 完成 D46-1 部分进展（真实断网下工作台建议草稿）：用户手动真实断网后点「生成建议草稿」→ 界面「未生成：模型生成失败：模型调用失败：网络连接失败」，引用保留，无无限等待（失败 108ms 未及显示「生成中…」），模型日志 DeepSeek workflow error / 网络连接失败 / 108ms；恢复网络重试先显示「生成中…」，约 1645ms 成功（模型生成、引用 branch-sh-01、含「仅供参考，不自动发送」提醒），日志 ok / 683ms / 449 tokens；无代码改动，回归沿用 Python 121 / Node 209 / build 0 / smoke PASS 22 | 真实物理断网下模型调用快速失败与恢复已有现场证据；D46-1 自动流程断网端到端等未完成 | 部分完成（开发110）；D46-1 保持未关闭，按用户决定不新增断网续写/重放/半成品功能 |
@@ -178,7 +186,7 @@ python -m venv .venv
 
 以下为自用/面试作品场景下明确不做或接受的边界，不是待办，不影响现有功能；如将来对外分发或做账单核算再单独立项：
 
-- D44-1 费用不对账：监控费用为本地单价估算（界面/CSV 标「估算（非账单）」），不接服务商账单、不做对账；导出自动清理已完成（开发101）。
+- D44-1 费用不对账：监控费用为本地单价估算（界面/CSV 标「估算（非账单）」），不接服务商账单、不做对账；导出自动清理已完成（开发101）；开发113 新增的 `MODEL_BUDGET_DAILY_CNY`/`MODEL_BUDGET_TASK_CNY` 预算护栏只按本地估算花费在调用前拦截，不是服务商账单额度。
 - D50-2 安装包/签名/自动更新：CI 标签发布产出无运行时 zip，完整运行时包本地生成复制；不做 exe/msi、代码签名与自动更新。
 - D30-1 快照跨用户/机器：登录态快照仅当前 Windows 用户可解密，拷到其他用户/机器需重新登录；浏览器 profile 目录未加密。
 - D38-1 本机存储边界：写入后约 300 毫秒内强杀可能丢最后一次日志/画面；进行中流程不自动恢复；本机缓存不加密、不跨机器。

@@ -1,4 +1,4 @@
-import {writeModelLog} from './modelLog.ts'
+import {checkBudget,writeModelLog,type ModelTrace} from './modelLog.ts'
 
 export async function post(base:string, key:string, path:string, payload:object) {
   if (!base || !key) throw Error('请先设置服务 BASE_URL 和 API_KEY')
@@ -57,6 +57,12 @@ export async function checkModel(name:string,providedKey?:string,onSuccess?:()=>
   const sample='连接测试，请只回复 OK'
   const endpoint=dify?'https://api.dify.ai/v1/workflows/run':'https://api.deepseek.com/chat/completions'
   const start=Date.now()
+  const budget=checkBudget({})
+  if(!budget.ok){
+    writeModelLog({service:name,operation:'check',appType:dify?'workflow':'chat',endpoint,input:sample,
+      durationMs:0,status:'blocked',issue:budget.reason})
+    return `失败 · ${budget.reason} · 0 ms`
+  }
   let output:unknown
   let tokens:number|undefined
   let inputTokens:number|undefined
@@ -91,7 +97,7 @@ export async function checkModel(name:string,providedKey?:string,onSuccess?:()=>
   }
 }
 
-export async function workflowModel(prompt:string,service:'Dify'|'DeepSeek',providedKey?:string){
+export async function workflowModel(prompt:string,service:'Dify'|'DeepSeek',providedKey?:string,trace?:ModelTrace){
   if(service!=='Dify'&&service!=='DeepSeek') throw Error('未知服务')
   if(typeof prompt!=='string'||!prompt.trim()) throw Error('模型提示词为空')
   if(prompt.length>4000) throw Error('模型提示词过长')
@@ -101,6 +107,12 @@ export async function workflowModel(prompt:string,service:'Dify'|'DeepSeek',prov
   if(!key) throw Error(`未配置 ${service} 密钥`)
   const endpoint=dify?'https://api.dify.ai/v1/workflows/run':'https://api.deepseek.com/chat/completions'
   const start=Date.now()
+  const budget=checkBudget(trace??{})
+  if(!budget.ok){
+    writeModelLog({service,operation:'workflow',appType:dify?'workflow':'chat',endpoint,input:prompt,
+      durationMs:0,status:'blocked',issue:budget.reason,...trace})
+    throw Error(`模型调用失败：${budget.reason}`)
+  }
   let output:unknown
   let tokens:number|undefined
   let inputTokens:number|undefined
@@ -111,7 +123,7 @@ export async function workflowModel(prompt:string,service:'Dify'|'DeepSeek',prov
   const record=(status:'ok'|'blocked'|'error',extra:{issue?:string;error?:string}={})=>{
     writeModelLog({service,operation:'workflow',appType:dify?'workflow':'chat',endpoint,input:prompt,
       output:typeof output==='string'?output:undefined,durationMs:Date.now()-start,tokens,inputTokens,outputTokens,
-      cachedInputTokens,reasoningOutputTokens,status,...extra})
+      cachedInputTokens,reasoningOutputTokens,status,...extra,...trace})
     logged=true
   }
   try{
@@ -162,11 +174,17 @@ export function messageBody(text:string|null){
 
 export {kefuInput} from './kefu.ts'
 
-export function conversation(){
+export function conversation(trace?:ModelTrace){
   let conversation_id:string|undefined
   return async (query:string)=>{
     const {DIFY_BASE_URL:base='',DIFY_API_KEY:key='',DIFY_APP_TYPE:type='chat'}=process.env
     const start=Date.now()
+    const budget=checkBudget(trace??{})
+    if(!budget.ok){
+      writeModelLog({service:'Dify',operation:'reply',appType:type,endpoint:'',input:query,
+        durationMs:0,status:'blocked',issue:budget.reason,...trace})
+      throw Error(`${budget.reason}，停止发送`)
+    }
     let endpoint=''
     let output:unknown
     let tokens:number|undefined
@@ -178,7 +196,7 @@ export function conversation(){
     const record=(status:'ok'|'blocked'|'error',extra:{issue?:string;error?:string}={})=>{
       writeModelLog({service:'Dify',operation:'reply',appType:type,endpoint,input:query,
         output:typeof output==='string'?output:undefined,durationMs:Date.now()-start,tokens,inputTokens,outputTokens,
-        cachedInputTokens,reasoningOutputTokens,status,...extra})
+        cachedInputTokens,reasoningOutputTokens,status,...extra,...trace})
       logged=true
     }
     try {

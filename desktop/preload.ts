@@ -3,11 +3,11 @@ import type {Target,Method,Frame} from './capture.ts'
 import type {apps} from './apps.ts'
 import type {Snapshot} from '../src/loop.ts'
 import type {TaskRecord} from '../src/taskStore.ts'
-import type {ModelCallRow,ModelCallSummary} from '../src/modelLog.ts'
+import type {ObservabilityView} from '../src/observability.ts'
 import type {WorkflowResult,WorkflowStep} from '../src/workflow.ts'
 import type {SavedWorkflow} from '../src/workflowStore.ts'
 import type {SuggestResult} from '../src/suggest.ts'
-export type ModelCallMonitor={rows:ModelCallRow[],summary:ModelCallSummary}
+export type ModelCallMonitor=ObservabilityView
 export type ModelCallExport={path:string,rows:number}
 export type ModelCallSanitize={rewritten:number,dropped:number,changed:number}
 export type WorkflowConfig={steps:WorkflowStep[],mode:'read'|'operate',confirmed:boolean}

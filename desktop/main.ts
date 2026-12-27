@@ -8,7 +8,8 @@ import {loop} from '../src/loop.ts'
 import {modelKeys} from './modelKeys.ts'
 import {defaultModelLog,setModelLog} from '../src/modelLog.ts'
 import {createTaskStore,defaultTaskStore,MAX_ROWS,type TaskRecord} from '../src/taskStore.ts'
-import {clearModelCalls,exportModelCalls,readModelCalls,sanitizeModelLogFile} from '../src/modelLog.ts'
+import {clearModelCalls,exportModelCalls,sanitizeModelLogFile} from '../src/modelLog.ts'
+import {clearTraceEvents,defaultTraceLog,readObservability,sanitizeTraceLogFile,setTraceLog,writeTraceEvent} from '../src/observability.ts'
 import {app,BrowserWindow,ipcMain,dialog,safeStorage} from 'electron'
 import {fileURLToPath} from 'node:url'
 import {worker} from '../src/worker.ts'
@@ -69,19 +70,25 @@ async function returnToWorkbench(win:BrowserWindow){
 }
 const smokeTasks=join(tmpdir(),'aispider-smoke-tasks.json')
 const smokeCalls=join(tmpdir(),'aispider-smoke-model-calls.jsonl')
+const smokeTrace=join(tmpdir(),'aispider-smoke-trace-events.jsonl')
 const smokeWorkflows=join(tmpdir(),'aispider-smoke-workflows.json')
 if(smoke){
   rmSync(smokeTasks,{force:true})
   rmSync(smokeCalls,{force:true})
+  rmSync(smokeTrace,{force:true})
   rmSync(smokeWorkflows,{force:true})
   setModelLog(smokeCalls)
+  setTraceLog(smokeTrace)
   writeFileSync(smokeCalls,[
     {at:'2026-12-22T11:00:00.000Z',service:'Dify',operation:'check',appType:'workflow',endpoint:'https://api.dify.ai/v1/workflows/run',
-      input:'订单号：SF1234567890 手机号：13800138000',output:'OK',durationMs:120,tokens:1000,inputTokens:700,outputTokens:300,cachedInputTokens:200,reasoningOutputTokens:50,status:'ok'},
+      input:'订单号：SF1234567890 手机号：13800138000',output:'OK',durationMs:120,tokens:1000,inputTokens:700,outputTokens:300,cachedInputTokens:200,reasoningOutputTokens:50,status:'ok',traceId:'smoke-trace',taskId:'smoke-task',phase:'连接测试'},
     {at:'2026-12-22T11:00:01.000Z',service:'DeepSeek',operation:'check',appType:'chat',endpoint:'https://api.deepseek.com/chat/completions',
       input:'连接测试',durationMs:80,status:'error',error:'超时'}
   ].map(row=>JSON.stringify(row)).join('\n')+'\n','utf8')
-} else setModelLog(defaultModelLog())
+} else {
+  setModelLog(defaultModelLog())
+  setTraceLog(defaultTraceLog())
+}
 const tasks=createTaskStore(smoke?smokeTasks:defaultTaskStore())
 const workflows=createWorkflowStore(smoke?smokeWorkflows:defaultWorkflowFile())
 if(smoke){
@@ -165,8 +172,10 @@ else app.whenReady().then(async()=>{
         if(!query||query.length>1000) throw Error('请输入 1–1000 字的问题')
         if(task||driver||flow||wf||checking) throw Error('任务运行中，暂不可生成建议草稿')
         const service=(['DeepSeek','Dify'] as const).find(item=>!!keys?.key(item))
-        const model=service&&keys?async(prompt:string)=>workflowModel(prompt,service,keys.key(service)):undefined
-        return suggestDraft(query,{model})
+        const traceId=`tr-${Date.now().toString(36)}-${Math.random().toString(36).slice(2,6)}`
+        const trace={traceId,taskId:traceId,phase:'建议草稿'}
+        const model=service&&keys?async(prompt:string)=>workflowModel(prompt,service,keys.key(service),trace):undefined
+        return suggestDraft(query,{model,traceId,taskId:traceId})
       }
       case 'cancelSimulation':
         task?.steps.return(undefined)
@@ -177,12 +186,19 @@ else app.whenReady().then(async()=>{
         if(flow||wf||driver||checking) throw Error('任务运行中，暂不可清空历史任务')
         return tasks.clear()
       }
-      case 'modelCalls': return readModelCalls()
+      case 'modelCalls': return readObservability()
       case 'modelExport': return exportModelCalls()
       case 'modelSanitize':
       case 'modelClear': {
         if(flow||wf||driver||checking) throw Error('任务运行中，暂不可清理调用记录')
-        return op==='modelSanitize'?sanitizeModelLogFile():clearModelCalls()
+        if(op==='modelSanitize'){
+          const model=sanitizeModelLogFile()
+          const trace=sanitizeTraceLogFile()
+          return {rewritten:model.rewritten+trace.rewritten,dropped:model.dropped+trace.dropped,changed:model.changed+trace.changed}
+        }
+        const clearedModel=clearModelCalls()
+        const clearedTrace=clearTraceEvents()
+        return clearedModel||clearedTrace
       }
       case 'flowStart': {
         const plugin=apps.get(name)
@@ -213,15 +229,19 @@ else app.whenReady().then(async()=>{
         const control=createControl(log)
         flow={control}
         const startedAt=new Date().toISOString()
+        const traceId=`tr-${Date.now().toString(36)}-${Math.random().toString(36).slice(2,6)}`
         const record:TaskRecord={
           id:`task-${Date.now().toString(36)}-${Math.random().toString(36).slice(2,6)}`,
           startedAt,updatedAt:startedAt,
           target:name,
+          traceId,
           config:{goal,order,method:readMethod,maxTurns,timeoutMs},
           status:'running',phase:'启动',steps:[],rows:[],resumedFrom:previous?.id,
           checkpoint:previous?.checkpoint?{...previous.checkpoint,sent:previous.checkpoint.sent.slice()}:undefined
         }
         tasks.save(record)
+        const started=Date.now()
+        writeTraceEvent({traceId,taskId:record.id,kind:'task',phase:'启动',status:'ok',durationMs:0,detail:`目标：${goal}`})
         const persist=()=>{
           record.updatedAt=new Date().toISOString()
           tasks.save(record)
@@ -262,7 +282,7 @@ else app.whenReady().then(async()=>{
               process.env.DIFY_BASE_URL??='https://api.dify.ai/v1'
               process.env.DIFY_APP_TYPE??='workflow'
             }
-            const result=await runBusinessFlow(local,name,{goal,order,method:readMethod,maxTurns,timeoutMs,reply:conversation(),control,log,onProgress:progress,resume:previous?.checkpoint,onState:state=>{record.checkpoint=state;persist()}},apps)
+            const result=await runBusinessFlow(local,name,{goal,order,method:readMethod,maxTurns,timeoutMs,reply:conversation({traceId,taskId:record.id,phase:'自动流程'}),control,log,onProgress:progress,resume:previous?.checkpoint,onState:state=>{record.checkpoint=state;persist()}},apps)
             handoff=result.status==='manual'&&control.state()!=='stopped'
             record.status=control.state()==='stopped'?'stopped':result.status==='manual'?'manual':'done'
             record.phase=result.phase
@@ -291,6 +311,10 @@ else app.whenReady().then(async()=>{
           } finally {
             if(driver===local){local.close();driver=undefined}
             if(flow?.control===control) flow=undefined
+            writeTraceEvent({traceId,taskId:record.id,kind:'task',phase:'结束',
+              status:record.status==='done'?'ok':record.status==='error'?'error':'blocked',
+              durationMs:Date.now()-started,
+              detail:record.result?.reason??record.error??record.status})
             if(!handoff) await returnToWorkbench(win)
           }
         })()
@@ -512,8 +536,15 @@ else app.whenReady().then(async()=>{
     const raw=JSON.stringify(data)
     if(raw.includes('SF1234567890')||raw.includes('13800138000')) return {ok:false,step:'sanitize'}
     if(!raw.includes('订单号：[已脱敏]')||!raw.includes('手机号：[已脱敏]')) return {ok:false,step:'mask'}
+    if(data.metrics?.p95DurationMs!==120||data.metrics?.successRate!==0.5) return {ok:false,step:'metrics',metrics:data.metrics}
+    if(!Array.isArray(data.groups)||data.groups.length<2) return {ok:false,step:'groups'}
+    if(!Array.isArray(data.traces)||!data.traces.some(t=>t.traceId==='smoke-trace'&&t.events.some(e=>e.kind==='model'))) return {ok:false,step:'traces'}
+    if(!data.budget||data.budget.dailyLimit!==0||data.budget.taskLimit!==0) return {ok:false,step:'budget'}
     const text=document.body.innerText
     if(!text.includes('模型调用监控')||!text.includes('调用 2 次')||!text.includes('估算费用 ¥0.0010')||!text.includes('输入 700 / 输出 300')||text.split('缓存命中 200 / 推理 50').length<3||text.includes('SF1234567890')||text.includes('13800138000')) return {ok:false,step:'text',snapshot:text.slice(0,300)}
+    if(!text.includes('成本与可观测性')||!text.includes('P95 120 ms')||!text.includes('成功率 50.0%')||!text.includes('调用链')||!text.includes('按操作')) return {ok:false,step:'obs-text',snapshot:text.slice(0,300)}
+    const scroll=document.querySelector('.obs-scroll')
+    if(!scroll||scroll.scrollWidth>scroll.clientWidth+1) return {ok:false,step:'obs-overflow',scrollWidth:scroll?.scrollWidth,clientWidth:scroll?.clientWidth}
     const exportBtn=[...document.querySelectorAll('aside button')].find(b=>b.textContent==='导出 CSV')
     if(!exportBtn) return {ok:false,step:'export-button'}
     exportBtn.click()

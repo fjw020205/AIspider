@@ -6,7 +6,7 @@ import {latestMonitor} from '../src/monitorSnapshot.ts'
 import type {TaskRecord} from '../src/taskStore.ts'
 import {TASK_CONFIG_KEY,parseTaskConfig} from '../src/taskConfig.ts'
 import {LAST_FRAME_KEY,RUN_LOGS_KEY,parseFrame,parseLogs,serializeFrame,serializeLogs} from '../src/viewSnapshot.ts'
-import type {ModelCallRow,ModelCallSummary} from '../src/modelLog.ts'
+import type {ObservabilityView} from '../src/observability.ts'
 import type {SuggestResult} from '../src/suggest.ts'
 import {conditionValue,conditionWithOp,demoWorkflow,runWorkflow,validateWorkflow,type WorkflowActionOp,type WorkflowConditionOp,type WorkflowResult,type WorkflowStep} from '../src/workflow.ts'
 const api=window.desk
@@ -69,9 +69,16 @@ async function refreshHistory(){
     if(!list.some(item=>item.id===historyId.value)) historyId.value=(list.find(item=>canResume(item))??list[0])?.id??''
   } catch {/* 历史暂不可用，不阻断主流程 */}
 }
-const modelCalls=shallowRef<{rows:ModelCallRow[],summary:ModelCallSummary}>({
-  rows:[],summary:{total:0,ok:0,blocked:0,error:0,tokens:0,inputTokens:0,outputTokens:0,cachedInputTokens:0,reasoningOutputTokens:0,cost:0,avgDurationMs:0}
-})
+const emptyObservability:ObservabilityView={
+  rows:[],
+  summary:{total:0,ok:0,blocked:0,error:0,tokens:0,inputTokens:0,outputTokens:0,cachedInputTokens:0,reasoningOutputTokens:0,cost:0,avgDurationMs:0},
+  metrics:{p95DurationMs:0,successRate:0},
+  groups:[],
+  traces:[],
+  events:[],
+  budget:{dailyLimit:0,taskLimit:0,spentDay:0,spentTask:0,dailyPercent:0,taskPercent:0,dailyExceeded:false,taskExceeded:false}
+}
+const modelCalls=shallowRef<ObservabilityView>(emptyObservability)
 async function refreshModelCalls(){
   try {modelCalls.value=await api.modelCalls()} catch {/* 监控暂不可用，不阻断主流程 */}
 }
@@ -728,7 +735,9 @@ createApp({setup(){
     const busy=active||flowRunning
     const canPauseFlow=flowRunning&&(state.value==='流程启动中'||state.value==='流程运行中'||state.value==='流程已暂停')
     const histList=history.value, hist=selectedHistory()
-    const mc=modelCalls.value, mcSummary=mc.summary
+    const mc=modelCalls.value, mcSummary=mc.summary, metrics=mc.metrics, budget=mc.budget
+    const shortId=(id:string)=>id.length>12?`…${id.slice(-10)}`:id
+    const budgetOver=budget.dailyExceeded||budget.taskExceeded
     return [h('aside',[
       h('div',{class:'brand'},[h('strong','AIspider'),h('small','本地采集工作台')]),
       h('h4','业务配置'),
@@ -791,31 +800,82 @@ createApp({setup(){
           button('测试连接',()=>check(name),busy||!!checking.value||!on,'primary')
         ])
       })),
-      h('h4','模型调用监控'),
-      h('div',{class:'monitor-card'},[
-        h('div',{class:'monitor-metrics'},[
+      h('h4','成本与可观测性'),
+      h('div',{class:'monitor-card obs-card'},[
+        h('div',{class:'obs-head'},[
+          h('div',{class:'obs-title'},[h('strong','模型调用监控'),h('small','本地 · 仅估算')]),
+          h('span',{class:`obs-pill ${budgetOver?'over':'live'}`},budgetOver?'预算超限':'实时观测')
+        ]),
+        h('div',{class:'monitor-metrics obs-metrics'},[
           h('div',{class:'metric total'},`调用 ${mcSummary.total} 次`),
           h('div',{class:'metric ok'},`成功 ${mcSummary.ok}`),
           h('div',{class:'metric blocked'},`拦截 ${mcSummary.blocked}`),
           h('div',{class:'metric error'},`错误 ${mcSummary.error}`),
           h('div',{class:'metric tokens'},`Token ${mcSummary.tokens} · 输入 ${mcSummary.inputTokens} / 输出 ${mcSummary.outputTokens}${mcSummary.cachedInputTokens||mcSummary.reasoningOutputTokens?` · 缓存命中 ${mcSummary.cachedInputTokens} / 推理 ${mcSummary.reasoningOutputTokens}`:''}`),
           h('div',{class:'metric cost'},`估算费用 ¥${mcSummary.cost.toFixed(4)}`),
-          h('div',{class:'metric duration'},`平均耗时 ${mcSummary.avgDurationMs} ms`)
+          h('div',{class:'metric duration'},`平均耗时 ${mcSummary.avgDurationMs} ms`),
+          h('div',{class:'metric p95'},`P95 ${metrics.p95DurationMs} ms`),
+          h('div',{class:'metric rate'},`成功率 ${(metrics.successRate*100).toFixed(1)}%`)
         ]),
+        budget.dailyLimit||budget.taskLimit?h('div',{class:'obs-budget'},[
+          h('div',{class:'obs-budget-head'},[
+            h('span','预算护栏'),
+            h('em',{class:budgetOver?'over':''},budgetOver?'已超限':'监控中')
+          ]),
+          budget.dailyLimit?h('div',{class:'obs-budget-row'},[
+            h('span','单日'),
+            h('div',{class:'obs-bar'},[h('i',{class:budget.dailyExceeded?'over':'',style:{width:`${Math.min(100,budget.dailyPercent)}%`}})]),
+            h('small',`¥${budget.spentDay.toFixed(4)} / ¥${budget.dailyLimit.toFixed(4)}`)
+          ]):null,
+          budget.taskLimit?h('div',{class:'obs-budget-row'},[
+            h('span','单任务'),
+            h('div',{class:'obs-bar'},[h('i',{class:budget.taskExceeded?'over':'',style:{width:`${Math.min(100,budget.taskPercent)}%`}})]),
+            h('small',`峰值 ¥${budget.spentTask.toFixed(4)} / ¥${budget.taskLimit.toFixed(4)}`)
+          ]):null
+        ]):h('div',{class:'obs-budget none'},[h('span','预算护栏'),h('small','未设置预算上限')]),
         h('div',{class:'monitor-actions'},[
           button('导出 CSV',exportModelLog,busy||!!checking.value),
           button(modelConfirm.value==='sanitize'?'再点确认脱敏':'脱敏历史',sanitizeModelLog,busy||!!checking.value),
           button(modelConfirm.value==='clear'?'再点确认清空':'清空记录',clearModelLog,busy||!!checking.value)
         ]),
-        mc.rows.length?h('div',{class:'monitor-list'},mc.rows.slice(0,5).map(row=>h('div',{class:`monitor-row ${row.status}`},[
-          h('div',{class:'monitor-row-top'},[
-            h('div',{class:'monitor-kind'},`${modelTime(row.at)} · ${row.service} · ${row.operation}`),
-            h('div',{class:`monitor-badge ${row.status}`},modelStatus[row.status]??row.status)
-          ]),
-          h('div',{class:'monitor-meta'},`${row.durationMs} ms${row.inputTokens!==undefined&&row.outputTokens!==undefined?` · 输入 ${row.inputTokens} / 输出 ${row.outputTokens} Token`:row.tokens!==undefined?' · '+row.tokens+' Token':''}${row.cachedInputTokens||row.reasoningOutputTokens?` · 缓存命中 ${row.cachedInputTokens??0} / 推理 ${row.reasoningOutputTokens??0}`:''} · ¥${row.cost.toFixed(4)}`),
-          h('div',{class:'monitor-input'},row.input),
-          row.issue||row.error?h('div',{class:'monitor-issue'},row.issue??row.error):null
-        ]))):h('div',{class:'monitor-empty'},'暂无调用记录')
+        h('div',{class:'obs-scroll'},[
+          mc.groups.length?h('div',{class:'obs-section'},[
+            h('div',{class:'obs-section-title'},'按操作'),
+            h('div',{class:'obs-groups'},mc.groups.slice(0,4).map(group=>h('div',{class:'obs-group'},[
+              h('span',{class:'obs-group-name'},`${group.service} · ${group.operation}`),
+              h('span',{class:'obs-group-val'},`${group.total} 次 · ¥${group.cost.toFixed(4)}`)
+            ])))
+          ]):null,
+          mc.traces.length?h('div',{class:'obs-section'},[
+            h('div',{class:'obs-section-title'},'调用链'),
+            mc.traces.slice(0,4).map(trace=>h('details',{class:'obs-trace'},[
+              h('summary',[
+                h('span',{class:`obs-dot ${trace.status}`}),
+                h('span',{class:'obs-trace-id',title:trace.traceId},shortId(trace.traceId)),
+                h('span',{class:'obs-trace-meta'},`${trace.events.length} 步 · ¥${trace.cost.toFixed(4)}`)
+              ]),
+              h('div',{class:'obs-trace-body'},trace.events.map((event,index)=>h('div',{key:index,class:'obs-event'},[
+                h('i',{class:`obs-event-dot ${event.status}`}),
+                h('div',{class:'obs-event-main'},[
+                  h('div',{class:'obs-event-head'},[h('b',event.phase),h('small',`${event.durationMs} ms`)]),
+                  event.detail?h('p',event.detail):null
+                ])
+              ])))
+            ]))
+          ]):null,
+          h('div',{class:'obs-section'},[
+            h('div',{class:'obs-section-title'},'最近调用'),
+            mc.rows.length?h('div',{class:'monitor-list obs-recent'},mc.rows.slice(0,5).map(row=>h('div',{class:`monitor-row ${row.status}`},[
+              h('div',{class:'monitor-row-top'},[
+                h('div',{class:'monitor-kind'},`${modelTime(row.at)} · ${row.service} · ${row.operation}`),
+                h('div',{class:`monitor-badge ${row.status}`},modelStatus[row.status]??row.status)
+              ]),
+              h('div',{class:'monitor-meta'},`${row.durationMs} ms${row.inputTokens!==undefined&&row.outputTokens!==undefined?` · 输入 ${row.inputTokens} / 输出 ${row.outputTokens} Token`:row.tokens!==undefined?' · '+row.tokens+' Token':''}${row.cachedInputTokens||row.reasoningOutputTokens?` · 缓存命中 ${row.cachedInputTokens??0} / 推理 ${row.reasoningOutputTokens??0}`:''} · ¥${row.cost.toFixed(4)}`),
+              h('div',{class:'monitor-input'},row.input),
+              row.issue||row.error?h('div',{class:'monitor-issue'},row.issue??row.error):null
+            ]))):h('div',{class:'monitor-empty'},'暂无调用记录')
+          ])
+        ])
       ]),
       h('details',[h('summary','鼠标轨迹 · 仅预览'),
         select('速度',speed.value,{'1':'快','2':'标准','4':'慢'},v=>speed.value=v),
