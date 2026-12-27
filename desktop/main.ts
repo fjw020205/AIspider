@@ -81,7 +81,7 @@ if(smoke){
   setTraceLog(smokeTrace)
   writeFileSync(smokeCalls,[
     {at:'2026-12-22T11:00:00.000Z',service:'Dify',operation:'check',appType:'workflow',endpoint:'https://api.dify.ai/v1/workflows/run',
-      input:'订单号：SF1234567890 手机号：13800138000',output:'OK',durationMs:120,tokens:1000,inputTokens:700,outputTokens:300,cachedInputTokens:200,reasoningOutputTokens:50,status:'ok',traceId:'smoke-trace',taskId:'smoke-task',phase:'连接测试'},
+      input:'订单号：SF1234567890 手机号：13800138000 '+'很长的提示词'.repeat(30),output:'OK',durationMs:120,tokens:1000,inputTokens:700,outputTokens:300,cachedInputTokens:200,reasoningOutputTokens:50,status:'ok',traceId:'smoke-trace',taskId:'smoke-task',phase:'连接测试'},
     {at:'2026-12-22T11:00:01.000Z',service:'DeepSeek',operation:'check',appType:'chat',endpoint:'https://api.deepseek.com/chat/completions',
       input:'连接测试',durationMs:80,status:'error',error:'超时'}
   ].map(row=>JSON.stringify(row)).join('\n')+'\n','utf8')
@@ -545,6 +545,19 @@ else app.whenReady().then(async()=>{
     if(!text.includes('成本与可观测性')||!text.includes('P95 120 ms')||!text.includes('成功率 50.0%')||!text.includes('调用链')||!text.includes('按操作')) return {ok:false,step:'obs-text',snapshot:text.slice(0,300)}
     const scroll=document.querySelector('.obs-scroll')
     if(!scroll||scroll.scrollWidth>scroll.clientWidth+1) return {ok:false,step:'obs-overflow',scrollWidth:scroll?.scrollWidth,clientWidth:scroll?.clientWidth}
+    const details=[...document.querySelectorAll('.obs-recent-detail')]
+    if(details.length!==2) return {ok:false,step:'recent-details',count:details.length}
+    if(details.some(d=>d.open)) return {ok:false,step:'recent-default-open'}
+    const longDetail=details.find(d=>d.textContent.includes('很长的提示词'))
+    if(!longDetail) return {ok:false,step:'recent-long-missing'}
+    const preview=longDetail.querySelector('.obs-recent-preview')?.textContent??''
+    if(!preview||preview.length>66||!preview.endsWith('…')) return {ok:false,step:'recent-summary',preview}
+    if(!longDetail.querySelector('.obs-recent-full')?.textContent?.includes('很长的提示词'.repeat(30))) return {ok:false,step:'recent-full'}
+    longDetail.open=true; await wait(20)
+    const body=longDetail.querySelector('.obs-recent-body')?.textContent??''
+    if(!longDetail.open||!body.includes('订单号：[已脱敏]')||!body.includes('OK')||!body.includes('阶段：连接测试')) return {ok:false,step:'recent-expand'}
+    if(body.includes('SF1234567890')||body.includes('13800138000')) return {ok:false,step:'recent-raw'}
+    if(scroll.scrollWidth>scroll.clientWidth+1) return {ok:false,step:'obs-overflow-open',scrollWidth:scroll.scrollWidth,clientWidth:scroll.clientWidth}
     const exportBtn=[...document.querySelectorAll('aside button')].find(b=>b.textContent==='导出 CSV')
     if(!exportBtn) return {ok:false,step:'export-button'}
     exportBtn.click()

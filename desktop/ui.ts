@@ -128,6 +128,7 @@ async function clearModelLog(){
 }
 const modelStatus:Record<string,string>={ok:'成功',blocked:'拦截',error:'错误'}
 const modelTime=(iso:string)=>{const t=new Date(iso);return Number.isNaN(t.getTime())?'-':t.toLocaleTimeString('zh-CN',{hour12:false})}
+const callSummary=(text:string,max=64)=>{const flat=String(text??'').replace(/\s+/g,' ').trim();return flat?(flat.length>max?`${flat.slice(0,max)}…`:flat):'（无输入记录）'}
 function selectHistory(id:string){
   historyId.value=id
   flowChecked.value=false
@@ -871,7 +872,24 @@ createApp({setup(){
                 h('div',{class:`monitor-badge ${row.status}`},modelStatus[row.status]??row.status)
               ]),
               h('div',{class:'monitor-meta'},`${row.durationMs} ms${row.inputTokens!==undefined&&row.outputTokens!==undefined?` · 输入 ${row.inputTokens} / 输出 ${row.outputTokens} Token`:row.tokens!==undefined?' · '+row.tokens+' Token':''}${row.cachedInputTokens||row.reasoningOutputTokens?` · 缓存命中 ${row.cachedInputTokens??0} / 推理 ${row.reasoningOutputTokens??0}`:''} · ¥${row.cost.toFixed(4)}`),
-              h('div',{class:'monitor-input'},row.input),
+              h('details',{class:'obs-recent-detail'},[
+                h('summary',{class:'obs-recent-summary'},[
+                  h('span',{class:'obs-recent-preview'},callSummary(row.input))
+                ]),
+                h('div',{class:'obs-recent-body'},[
+                  h('div',{class:'obs-recent-label'},'完整输入'),
+                  h('div',{class:'obs-recent-full'},row.input||'（无）'),
+                  row.output?h('div',{class:'obs-recent-block'},[
+                    h('div',{class:'obs-recent-label'},'输出'),
+                    h('div',{class:'obs-recent-output'},row.output)
+                  ]):null,
+                  row.traceId||row.taskId||row.phase?h('div',{class:'obs-recent-trace'},[
+                    row.phase?`阶段：${row.phase}`:'',
+                    row.traceId?`trace：${shortId(row.traceId)}`:'',
+                    row.taskId?`任务：${row.taskId}`:''
+                  ].filter(Boolean).join(' · ')):null
+                ])
+              ]),
               row.issue||row.error?h('div',{class:'monitor-issue'},row.issue??row.error):null
             ]))):h('div',{class:'monitor-empty'},'暂无调用记录')
           ])
