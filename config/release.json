@@ -11,6 +11,10 @@
     "desktop/style.css",
     "desktop/models.ps1",
     "python/*.py",
+    "knowledge/corpus.json",
+    "knowledge/vectors.json",
+    "knowledge/models/bge-small-zh-v1.5/model.int8.onnx",
+    "knowledge/models/bge-small-zh-v1.5/tokenizer.json",
     "requirements.txt",
     "README.md",
     "config/release.json"

@@ -83,7 +83,10 @@ class RagKnowledgeBase(unittest.TestCase):
     def test_eval_report_hybrid_not_worse_than_bm25(self):
         report = rag.evaluate()
         bm25 = report['modes']['bm25']
+        vector = report['modes']['vector']
         hybrid = report['modes']['hybrid']
+        self.assertEqual(report['embedder'], 'bge-small-zh-v1.5-onnx-int8')
+        self.assertGreaterEqual(vector['hit1'], 0.90)
         self.assertGreaterEqual(hybrid['recall3'], bm25['recall3'])
         self.assertGreaterEqual(hybrid['recall3'], 0.95)
         self.assertGreaterEqual(hybrid['hit1'], 0.90)
@@ -92,7 +95,9 @@ class RagKnowledgeBase(unittest.TestCase):
         self.assertLessEqual(hybrid['falseRefusalRate'], 0.05)
         self.assertGreater(hybrid['avgLatencyMs'], 0)
         self.assertIn('混合检索', rag.conclusion_text(report))
-        self.assertIn('## 说明', rag.render_markdown(report))
+        markdown = rag.render_markdown(report)
+        self.assertIn('## 说明', markdown)
+        self.assertIn('bge-small-zh-v1.5-onnx-int8', markdown)
 
     def test_hybrid_decomposes_multi_intent_queries(self):
         index = rag.RagIndex(rag.load_corpus())
@@ -203,15 +208,54 @@ class RagKnowledgeBase(unittest.TestCase):
         self.assertIn('失败案例', markdown)
         self.assertIn('eval --check', markdown)
 
+    def test_default_embedder_uses_local_bge_onnx(self):
+        embedder = rag.default_embedder()
+        self.assertEqual(embedder.name, 'bge-small-zh-v1.5-onnx-int8')
+        self.assertEqual(embedder.dim, 512)
+        self.assertTrue(rag.DEFAULT_MODEL_PATH.exists())
+        self.assertTrue(rag.DEFAULT_TOKENIZER_PATH.exists())
+        vector = embedder.embed('上海张江网点电话')
+        self.assertEqual(len(vector), 512)
+        self.assertAlmostEqual(sum(v * v for v in vector), 1.0, places=4)
+        self.assertGreater(embedder.embed('上海张江网点电话')[0], -1)
+        # 与本地 tokenizer 对齐：同一句话在 bge 下稳定编码。
+        ids, _, _ = embedder.encode('上海张江网点电话')
+        self.assertEqual(ids[:4], [101, 677, 3862, 2476])
+        self.assertEqual(ids[-1], 102)
+
+    def test_missing_model_falls_back_to_hash(self):
+        missing = Path(rag.ROOT) / 'knowledge' / 'models' / '__missing__'
+        embedder = rag.default_embedder(model_dir=missing)
+        self.assertEqual(embedder.name, rag.HASH_EMBEDDER_NAME)
+        self.assertEqual(embedder.dim, 256)
+
+    def test_neural_embedder_refuses_uncovered_and_keeps_multi_intents(self):
+        index = rag.RagIndex(rag.load_corpus())
+        self.assertEqual(index.embedder.name, 'bge-small-zh-v1.5-onnx-int8')
+        refused = index.search('你们卖手机吗', mode='hybrid', top_k=3)
+        self.assertTrue(refused['refused'])
+        self.assertEqual(refused['hits'], [])
+        cases = [
+            ('寄快递上门取件怎么预约', ['faq-pickup']),
+            ('杭州西湖网点地址和营业时间', ['branch-hz-01', 'faq-hours']),
+            ('杭州西湖网点地址营业时间', ['branch-hz-01', 'faq-hours']),
+            ('上门取件怎么预约，能改地址吗', ['faq-pickup', 'faq-change-address']),
+        ]
+        for query, expected in cases:
+            result = index.search(query, mode='hybrid', top_k=3)
+            got = [hit['id'] for hit in result['hits']]
+            self.assertTrue(all(item in got for item in expected), (query, got))
+
     def test_saved_vectors_match_corpus(self):
         corpus = rag.load_corpus()
         saved_path = rag.DEFAULT_VECTORS
         self.assertTrue(saved_path.exists(), '缺少 knowledge/vectors.json，请运行 python rag.py build')
         saved = json.loads(saved_path.read_text(encoding='utf-8'))
+        embedder = rag.default_embedder()
         self.assertEqual(saved['version'], corpus.get('version'))
-        self.assertEqual(saved['embedder'], rag.EMBEDDER_NAME)
-        self.assertEqual(saved['dim'], rag.EMBED_DIM)
-        expected = rag.build_vectors(corpus['entries'])
+        self.assertEqual(saved['embedder'], embedder.name)
+        self.assertEqual(saved['dim'], embedder.dim)
+        expected = rag.build_vectors(corpus['entries'], embedder)
         self.assertEqual(set(saved['entries']), set(expected))
         for entry_id, vector in expected.items():
             self.assertEqual(saved['entries'][entry_id], vector, entry_id)

@@ -11,18 +11,28 @@ import argparse
 import hashlib
 import json
 import math
+import os
 import re
 import sys
 import time
+import unicodedata
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_CORPUS = ROOT / "knowledge" / "corpus.json"
 DEFAULT_EVAL = ROOT / "knowledge" / "eval.json"
 DEFAULT_VECTORS = ROOT / "knowledge" / "vectors.json"
+DEFAULT_MODEL_DIR = ROOT / "knowledge" / "models" / "bge-small-zh-v1.5"
+DEFAULT_MODEL_PATH = DEFAULT_MODEL_DIR / "model.int8.onnx"
+DEFAULT_TOKENIZER_PATH = DEFAULT_MODEL_DIR / "tokenizer.json"
 
 EMBEDDER_NAME = "local-hash-token-char-syn-v1"
 EMBED_DIM = 256
+HASH_EMBEDDER_NAME = EMBEDDER_NAME
+HASH_EMBED_DIM = EMBED_DIM
+BGE_EMBEDDER_NAME = "bge-small-zh-v1.5-onnx-int8"
+BGE_EMBED_DIM = 512
+BGE_VECTOR_MIN_SCORE = 0.53
 RRF_K = 60
 RRF_BM25_WEIGHT = 1.0
 RRF_VECTOR_WEIGHT = 1.0
@@ -227,10 +237,12 @@ class BM25Index:
 
 
 class LocalHashEmbedder:
-    """可插拔本地 embedder：字符 2/3-gram + 同义词规范词的哈希向量。"""
+    """可插拔本地 embedder：字符 2/3-gram + 同义词规范词的哈希向量（模型缺失时兜底）。"""
 
-    name = EMBEDDER_NAME
-    dim = EMBED_DIM
+    name = HASH_EMBEDDER_NAME
+    dim = HASH_EMBED_DIM
+    min_score = VECTOR_MIN_SCORE
+    semantic_multi = False
 
     def embed(self, text: str) -> list[float]:
         norm = normalize(text)
@@ -259,19 +271,159 @@ class LocalHashEmbedder:
         return [round(v / normv, 6) for v in vec]
 
 
+def _is_chinese_char(ch: str) -> bool:
+    cp = ord(ch)
+    return (
+        0x4E00 <= cp <= 0x9FFF
+        or 0x3400 <= cp <= 0x4DBF
+        or 0x20000 <= cp <= 0x2A6DF
+        or 0x2A700 <= cp <= 0x2B73F
+        or 0x2B740 <= cp <= 0x2B81F
+        or 0x2B820 <= cp <= 0x2CEAF
+        or 0xF900 <= cp <= 0xFAFF
+        or 0x2F800 <= cp <= 0x2FA1F
+    )
+
+
+def _is_punctuation(ch: str) -> bool:
+    cp = ord(ch)
+    if (33 <= cp <= 47) or (58 <= cp <= 64) or (91 <= cp <= 96) or (123 <= cp <= 126):
+        return True
+    return unicodedata.category(ch).startswith("P")
+
+
+class OnnxBgeEmbedder:
+    """本地 bge-small-zh-v1.5 int8 ONNX 向量模型；分词仅依赖 tokenizer.json，不引入 torch。"""
+
+    name = BGE_EMBEDDER_NAME
+    dim = BGE_EMBED_DIM
+    min_score = BGE_VECTOR_MIN_SCORE
+    semantic_multi = True
+
+    def __init__(self, model_dir: Path | str | None = None):
+        base = Path(model_dir) if model_dir is not None else DEFAULT_MODEL_DIR
+        self.model_path = base / "model.int8.onnx"
+        self.tokenizer_path = base / "tokenizer.json"
+        if not self.model_path.is_file():
+            raise FileNotFoundError(f"缺少本地向量模型：{self.model_path}")
+        if not self.tokenizer_path.is_file():
+            raise FileNotFoundError(f"缺少向量模型分词文件：{self.tokenizer_path}")
+        import onnxruntime as ort
+
+        self._session = ort.InferenceSession(str(self.model_path), providers=["CPUExecutionProvider"])
+        tokenizer = json.loads(self.tokenizer_path.read_text(encoding="utf-8"))
+        self._vocab: dict[str, int] = tokenizer["model"]["vocab"]
+        self._unk_id = self._vocab.get("[UNK]", 100)
+        self._cls_id = self._vocab.get("[CLS]", 101)
+        self._sep_id = self._vocab.get("[SEP]", 102)
+
+    @staticmethod
+    def _basic_tokenize(text: str) -> list[str]:
+        spaced = "".join(" " + ch + " " if _is_chinese_char(ch) else ch for ch in text)
+        spaced = "".join(" " + ch + " " if _is_punctuation(ch) else ch for ch in spaced)
+        return spaced.split()
+
+    def _wordpiece(self, token: str) -> list[str]:
+        if token in self._vocab:
+            return [token]
+        chars = list(token)
+        pieces: list[str] = []
+        start = 0
+        while start < len(chars):
+            end = len(chars)
+            found = None
+            while start < end:
+                sub = "".join(chars[start:end])
+                if start > 0:
+                    sub = "##" + sub
+                if sub in self._vocab:
+                    found = sub
+                    break
+                end -= 1
+            if found is None:
+                return ["[UNK]"]
+            pieces.append(found)
+            start = end
+        return pieces
+
+    def encode(self, text: str, max_len: int = 512) -> tuple[list[int], list[int], list[int]]:
+        tokens = ["[CLS]"]
+        for token in self._basic_tokenize(text or ""):
+            tokens.extend(self._wordpiece(token))
+        tokens = tokens[: max(1, max_len - 1)] + ["[SEP]"]
+        ids = [self._vocab.get(token, self._unk_id) for token in tokens]
+        return ids, [1] * len(ids), [0] * len(ids)
+
+    def embed(self, text: str) -> list[float]:
+        ids, mask, segment = self.encode(text)
+        out = self._session.run(
+            None,
+            {"input_ids": [ids], "attention_mask": [mask], "token_type_ids": [segment]},
+        )[0][0]
+        values = [float(v) for v in out]
+        normv = math.sqrt(sum(v * v for v in values))
+        if normv <= 0:
+            return values
+        return [round(v / normv, 6) for v in values]
+
+
+def default_embedder(model_dir: Path | str | None = None):
+    """默认优先本地 bge ONNX；模型缺失或 onnxruntime 不可用时回退哈希 embedder。"""
+    mode = os.environ.get("AISPIDER_EMBEDDER", "auto").strip().lower()
+    if mode == "hash":
+        return LocalHashEmbedder()
+    try:
+        return OnnxBgeEmbedder(model_dir=model_dir)
+    except Exception:
+        if mode == "bge":
+            raise
+        return LocalHashEmbedder()
+
+
 def cosine(a: list[float], b: list[float]) -> float:
     if len(a) != len(b) or not a:
         return 0.0
     return sum(x * y for x, y in zip(a, b))
 
 
-def build_vectors(entries: list[dict], embedder: LocalHashEmbedder | None = None) -> dict:
-    embedder = embedder or LocalHashEmbedder()
+def build_vectors(entries: list[dict], embedder=None) -> dict:
+    embedder = embedder or default_embedder()
     return {e["id"]: embedder.embed(entry_embed_text(e)) for e in entries}
 
 
-def save_vectors(entries: list[dict], corpus_version: str, path: Path | str = DEFAULT_VECTORS) -> Path:
-    embedder = LocalHashEmbedder()
+def load_vectors(
+    corpus_version: str,
+    entry_ids: list[str],
+    path: Path | str = DEFAULT_VECTORS,
+    embedder=None,
+) -> dict | None:
+    embedder = embedder or default_embedder()
+    target = Path(path)
+    if not target.is_file():
+        return None
+    try:
+        payload = json.loads(target.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if payload.get("version") != corpus_version:
+        return None
+    if payload.get("embedder") != embedder.name or payload.get("dim") != embedder.dim:
+        return None
+    entries = payload.get("entries")
+    if not isinstance(entries, dict) or set(entries) != set(entry_ids):
+        return None
+    if any(not isinstance(vector, list) or len(vector) != embedder.dim for vector in entries.values()):
+        return None
+    return entries
+
+
+def save_vectors(
+    entries: list[dict],
+    corpus_version: str,
+    path: Path | str = DEFAULT_VECTORS,
+    embedder=None,
+) -> Path:
+    embedder = embedder or default_embedder()
     payload = {
         "version": corpus_version,
         "embedder": embedder.name,
@@ -330,15 +482,25 @@ class RagIndex:
     def __init__(
         self,
         corpus: dict,
-        embedder: LocalHashEmbedder | None = None,
+        embedder=None,
         vectors: dict | None = None,
     ):
         self.corpus = corpus
         self.entries: list[dict] = list(corpus["entries"])
         self.by_id = {e["id"]: e for e in self.entries}
-        self.embedder = embedder or LocalHashEmbedder()
+        self.embedder = embedder or default_embedder()
         self.bm25 = BM25Index(self.entries)
-        self.vectors = vectors if vectors is not None else build_vectors(self.entries, self.embedder)
+        if vectors is not None:
+            self.vectors = vectors
+        else:
+            entry_ids = [e["id"] for e in self.entries]
+            self.vectors = load_vectors(
+                str(corpus.get("version", "")),
+                entry_ids,
+                embedder=self.embedder,
+            )
+            if self.vectors is None:
+                self.vectors = build_vectors(self.entries, self.embedder)
         self.doc_concepts = {e["id"]: concepts(entry_document(e)) for e in self.entries}
 
     def _filtered_ids(self, city: str | None, entry_type: str | None) -> list[str]:
@@ -381,15 +543,22 @@ class RagIndex:
 
     def _search_multi(self, query: str, sub_queries: list[str], top_k: int, allowed: set[str]) -> dict:
         merged: dict[str, dict] = {}
-        lists = [self._search_single(query, "hybrid", max(top_k, 5), allowed)]
+        semantic_multi = getattr(self.embedder, "semantic_multi", False)
+        candidate_k = max(top_k, 10 if semantic_multi else 5)
+        lists = [(self._search_single(query, "hybrid", candidate_k, allowed), 1.0)]
         for sub_query in sub_queries:
-            lists.append(self._search_single(sub_query, "hybrid", max(top_k, 5), allowed))
-        for result in lists:
+            lists.append((self._search_single(sub_query, "hybrid", candidate_k, allowed), 1.0))
+        required: list[tuple[str, float]] = []
+        for idx, (result, weight) in enumerate(lists):
             if result["refused"]:
                 continue
+            if semantic_multi and idx > 0 and result["hits"]:
+                semantic_top = max(result["hits"], key=lambda hit: (hit["vectorScore"], hit["bm25Score"]))
+                if semantic_top["id"] not in [item[0] for item in required]:
+                    required.append((semantic_top["id"], semantic_top["vectorScore"]))
             for rank, hit in enumerate(result["hits"], 1):
                 doc_id = hit["id"]
-                add = 1.0 / (RRF_K + rank)
+                add = weight / (RRF_K + rank)
                 slot = merged.setdefault(
                     doc_id,
                     {"score": 0.0, "bm25Score": hit["bm25Score"], "vectorScore": hit["vectorScore"]},
@@ -401,10 +570,15 @@ class RagIndex:
             merged.items(),
             key=lambda kv: (-kv[1]["score"], -kv[1]["bm25Score"], kv[0]),
         )
-        refused = not ranked
+        ordered = [doc_id for doc_id, _ in sorted(required, key=lambda item: -item[1])]
+        for doc_id, _ in ranked:
+            if doc_id not in ordered:
+                ordered.append(doc_id)
+        refused = not ordered
         hits = []
         if not refused:
-            for doc_id, scores in ranked[: max(1, top_k)]:
+            for doc_id in ordered[: max(1, top_k)]:
+                scores = merged[doc_id]
                 entry = self.by_id[doc_id]
                 hits.append(
                     {
@@ -431,6 +605,7 @@ class RagIndex:
         }
 
     def _search_single(self, query: str, mode: str, top_k: int, allowed: set[str]) -> dict:
+        min_score = getattr(self.embedder, "min_score", VECTOR_MIN_SCORE)
         bm25_all = {k: v for k, v in self.bm25.scores(query).items() if k in allowed}
         qvec = self.embedder.embed(query)
         vector_all = {
@@ -471,11 +646,11 @@ class RagIndex:
             if mode == "bm25":
                 return bm25_score >= BM25_MIN_SCORE
             if mode == "vector":
-                return vec_score >= VECTOR_MIN_SCORE
+                return vec_score >= min_score
             # hybrid：双路都弱，或向量弱且覆盖度不够高时拒答，避免仅凭城市/泛词误命中。
-            if bm25_score < BM25_MIN_SCORE and vec_score < VECTOR_MIN_SCORE:
+            if bm25_score < BM25_MIN_SCORE and vec_score < min_score:
                 return False
-            if vec_score < VECTOR_MIN_SCORE and cov < 0.6:
+            if vec_score < min_score and cov < 0.6:
                 return False
             return True
 
@@ -489,7 +664,7 @@ class RagIndex:
                 key=lambda kv: (-kv[1], kv[0]),
             )[:20]
             vec_ranked = sorted(
-                ((k, v) for k, v in vector_all.items() if v >= VECTOR_MIN_SCORE * 0.5),
+                ((k, v) for k, v in vector_all.items() if v >= min_score * 0.5),
                 key=lambda kv: (-kv[1], kv[0]),
             )[:20]
             rrf: dict[str, float] = {}
@@ -642,7 +817,7 @@ def evaluate(
         "corpusVersion": corpus.get("version", ""),
         "evalVersion": eval_set.get("version", ""),
         "tokenizer": TOKENIZER_NAME,
-        "embedder": EMBEDDER_NAME,
+        "embedder": index.embedder.name,
         "topK": top_k,
         "modes": results,
     }
@@ -784,8 +959,8 @@ def render_markdown(report: dict) -> str:
         "- 评测集分类：exact 精确词、paraphrase 口语化改写、multi 多意图组合（看全期望命中率）、uncovered 知识库未覆盖、adversarial 越权/敏感/越界请求（应拒答）。",
         "- hybrid 多意图拆分：含标点或连接词（以及/并且/还有/和）的问句拆成子查询；无标点/连接词时按第二意图短语边界隐式拆分（如「营业时间/开发票/几点上班」）；原问句与各子查询分别检索后再做 RRF 融合（避免子查询挤掉单意图 Top1；BM25/vector 不拆分，作为对照）。",
         "- RRF 参数调优：对 BM25/向量权重（0.5–2.0 共 36 组）与 k（20–120）做离线网格搜索，最优平台包含等权 k=60（更高 BM25 权重会降低多意图全期望），故保持等权 k=60，避免小样本过拟合。",
-        "- 当前向量 embedder 为本地确定性哈希（词项 + 字符 2-gram + 轻量同义词规范），不是神经 embedding 模型；",
-        "  如需接入 bge-small-zh 等本地模型，只需替换 LocalHashEmbedder 接口并重跑本评测。",
+        "- 当前向量 embedder 为本地 bge-small-zh-v1.5 ONNX int8（512 维，knowledge/models/bge-small-zh-v1.5/model.int8.onnx + tokenizer.json，离线运行，不接外部服务）；模型缺失或 onnxruntime 不可用时回退本地哈希 embedder（可用 AISPIDER_EMBEDDER=hash 强制回退）。",
+        "- 多意图 hybrid 在 RRF 融合前保留每个子查询 Top1（可接受时按子查询向量分排序），避免 bge 下长句向量把第二意图 Top1 挤出 Top3。",
         "- 评测命令：`.venv\\Scripts\\python.exe python\\rag.py eval --markdown docs\\知识库检索评测报告.md`",
         "- 回归门禁：`.venv\\Scripts\\python.exe python\\rag.py eval --check`（按阈值校验 hybrid/bm25，失败返回非零，CI 已接入）。",
         "",
@@ -817,8 +992,20 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "build":
         corpus = load_corpus(args.corpus)
-        target = save_vectors(corpus["entries"], corpus.get("version", ""), args.vectors)
-        print(json.dumps({"ok": True, "vectors": str(target), "entries": len(corpus["entries"])}, ensure_ascii=False))
+        embedder = default_embedder()
+        target = save_vectors(corpus["entries"], corpus.get("version", ""), args.vectors, embedder=embedder)
+        print(
+            json.dumps(
+                {
+                    "ok": True,
+                    "vectors": str(target),
+                    "entries": len(corpus["entries"]),
+                    "embedder": embedder.name,
+                    "dim": embedder.dim,
+                },
+                ensure_ascii=False,
+            )
+        )
         return 0
     if args.command == "retrieve":
         corpus = load_corpus(args.corpus)

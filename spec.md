@@ -1,3 +1,22 @@
+# AIspider｜T2 + M｜开发第111轮：接入本地 bge-small-zh-v1.5 ONNX 神经 embedding（已知边界升级）
+
+## 范围
+- 使用工作区已有本地模型 `Credit Identification\middle-platform\data\models\bge-small-zh-v1.5` 导出 int8 ONNX，落到项目内 `knowledge/models/bge-small-zh-v1.5/model.int8.onnx` 与 `tokenizer.json`（不接外部服务/密钥，不向 AIspider `.venv` 引入 torch/transformers）。
+- `python/rag.py` 新增 `OnnxBgeEmbedder`（`bge-small-zh-v1.5-onnx-int8`，512 维，向量阈值 0.53；纯 Python WordPiece 与 `tokenizer.json` 对齐）；`default_embedder()` 默认优先本地 bge，模型缺失或 onnxruntime 不可用时回退 `LocalHashEmbedder`；支持 `AISPIDER_EMBEDDER=hash` 强制回退；`build/retrieve/eval` 与 `RagIndex` 按当前 embedder 加载/重建 `knowledge/vectors.json`，避免每次检索重算 40 条文档向量。
+- 多意图融合：每个子查询 Top1 在可接受时优先保留（按子查询向量分排序），其余仍按 RRF 融合，避免 bge 下长句向量把第二意图 Top1 挤出 Top3。
+- 重建 `knowledge/vectors.json`、重生成 `docs/知识库检索评测报告.md`；`config/release.json` 纳入知识库与模型文件；`requirements.txt` 显式声明 `onnxruntime`；更新测试、README、WORK、problem.md、测试报告、规格索引。
+
+## 不做
+- 不改 Node/desktop/建议草稿接口与发送路径；不改语料 `corpus.json`、评测集 `eval.json`、BM25 算法与安全拒答规则；不引入外部 embedding 服务/密钥；不处理其他欠债与已知边界项。
+
+## 验收
+- `tests/test_rag.py` 全过：默认 embedder 为 `bge-small-zh-v1.5-onnx-int8`、512 维、单位向量；模型缺失时回退哈希；`vectors.json` 与当前 embedder/语料一致；q45「你们卖手机吗」被拒答；q27/q34/q70/q73 多意图全期望命中；eval 报告 embedder 为 bge 且门禁通过。
+- 离线评测（eval-v3 / kb-v3，bge int8）：hybrid Recall@3 100.0%、Hit@1 ≥90%（实测约 94.3%）、全期望命中率 100.0%（multi 12/12）、未覆盖拒答率 100.0%（34/34）、误拒率 0.0%；vector Hit@1 ≥90%（实测约 96.2%）；`rag.py eval --check` 返回 `{"ok": true}`；`AISPIDER_EMBEDDER=hash` 回退门禁仍通过。
+- 先红后绿 + 变异反向验证（关闭 bge 默认 / 阈值回落 / 去掉子查询 Top1 保留，测试或门禁必须变红）；全量回归 Python / Node / build / smoke / ops:check 通过；CI success；工作区干净。
+
+## 欠债
+- int8 量化相对 fp32 有少量 Hit@1 损失（fp32 实测 hybrid Hit@1 约 98.1%，int8 约 96.2%），换取模型体积 95MB→24MB；模型文件进入仓库与发布包（约 24MB）；原有 D104-1 真实中通会话复验（明天）、D46-1 剩余、D50-1 第二台机器；已知边界：真实客服分布评测、历史 15:11 根因、D47-1、D44-1、D50-2、D30-1、D38-1、多显示器、D25；神经 embedding 边界本轮关闭。
+
 # AIspider｜T2 + M｜开发第110轮：真实断网下工作台建议草稿失败与恢复验证（D46-1 部分进展）
 
 ## 范围
