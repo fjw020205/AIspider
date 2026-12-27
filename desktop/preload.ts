@@ -6,6 +6,7 @@ import type {TaskRecord} from '../src/taskStore.ts'
 import type {ModelCallRow,ModelCallSummary} from '../src/modelLog.ts'
 import type {WorkflowResult,WorkflowStep} from '../src/workflow.ts'
 import type {SavedWorkflow} from '../src/workflowStore.ts'
+import type {SuggestResult} from '../src/suggest.ts'
 export type ModelCallMonitor={rows:ModelCallRow[],summary:ModelCallSummary}
 export type ModelCallExport={path:string,rows:number}
 export type ModelCallSanitize={rewritten:number,dropped:number,changed:number}
@@ -19,7 +20,7 @@ export type FlowConfig={goal:string,order?:string,method:Method,maxTurns:number,
 export type FlowEvent=
   |{kind:'log',message:string}
   |{kind:'progress',phase?:string,rows?:{side:string,text:string}[]}
-  |{kind:'result',status:'done'|'manual',reason:string,phase:string,sent:string[],transferAttempts:number,transferConfirmed:boolean,modelCalls:number,control:string,issue?:string,guide?:string}
+  |{kind:'result',status:'done'|'manual',reason:string,phase:string,sent:string[],transferAttempts:number,transferConfirmed:boolean,modelCalls:number,control:string,issue?:string,guide?:string,outcome?:string,evidence?:{lastAgentReply:string,fields:{phone?:string,status?:string,branchEntry?:boolean},turns:number,sentCount:number}}
   |{kind:'error',message:string,control:string,status?:string,issue?:string,guide?:string}
 const api={
   flushStorage:():Promise<void>=>ipcRenderer.invoke('desk','flushStorage'),
@@ -37,6 +38,7 @@ const api={
   modelExport:():Promise<ModelCallExport>=>ipcRenderer.invoke('desk','modelExport'),
   modelSanitize:():Promise<ModelCallSanitize>=>ipcRenderer.invoke('desk','modelSanitize'),
   modelClear:():Promise<boolean>=>ipcRenderer.invoke('desk','modelClear'),
+  suggest:(query:string):Promise<SuggestResult>=>ipcRenderer.invoke('desk','suggest',null,null,{query}),
   flowStart:(name:Target,config:FlowConfig):Promise<boolean>=>ipcRenderer.invoke('desk','flowStart',name,'auto',config),
   flowControl:(name:Target,action:'pause'|'resume'|'stop'|'takeover'):Promise<string>=>ipcRenderer.invoke('desk','flowControl',name,action),
   onWorkflow:(listen:(event:WorkflowEvent)=>void)=>{ipcRenderer.on('workflow',(_,event:WorkflowEvent)=>listen(event))},

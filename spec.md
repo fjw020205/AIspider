@@ -1,3 +1,24 @@
+# AIspider｜T2 + M｜开发第104轮：本地知识库混合检索与建议草稿 + 循环对话四点补强
+
+## 范围
+- 本地知识库与离线评测：自建 `knowledge/corpus.json`（kb-v1，40 条虚构示例：12 网点 + 24 FAQ + 4 标准话术，声明虚构、无真实客户信息）；`knowledge/eval.json`（eval-v1，24 条查询：8 精确 / 8 口语化改写 / 8 未覆盖）；`knowledge/vectors.json`（由 `python rag.py build` 生成，dim 256，本地确定性哈希+同义词 embedder，不接外部存储/服务、不需要密钥）。
+- Python 检索与评测 CLI `python/rag.py`：jieba 分词（缺 jieba 回退中文 bigram）、纯 Python BM25（k1=1.5,b=0.75，阈值 1.0）、本地向量余弦（阈值 0.22）、RRF(k=60) 混合检索、同义词概念折叠与覆盖度拒答（cov<0.4 拒答）；支持 `build` / `retrieve --query --mode --topK --city --type` / `eval --json --markdown`；默认模式 hybrid；生成 `docs/知识库检索评测报告.md`。
+- Node 建议草稿 `src/rag.ts`（`retrieveLocal` 调用本地 Python CLI）+ `src/suggest.ts`（`PROMPT_VERSION=suggest-reply-v1`，版本化提示词 `prompts/suggest-reply-v1.md` 含规则与 1 条 few-shot；有模型时生成草稿并校验 `[MANUAL]`/空/异常/密钥拦截/引用编号，无模型时用 Top1 条目模板草稿；未覆盖或拦截时 `ok:false` 并保留引用；始终标注「仅供参考，不会自动发送」）。
+- 工作台接入：`desktop/preload.ts`/`desktop/main.ts`/`desktop/ui.ts` 新增「知识库建议草稿 · 仅供参考，不自动发送」区（输入问题 + 生成按钮，展示草稿、引用条目、警告、提示词版本/模式；任务运行中拒绝生成；DeepSeek 优先、Dify 兜底、无密钥走模板）；只展示，不进入任何发送路径，不改变 aside 按钮/输入数量。
+- 循环对话四点补强：`src/safety.ts` 新增 `extractGoalFields`（手机/座机/物流状态关键词/网点入口）、`mergeGoalFields`、`goalSatisfied`、`isEndSignal`（结束语/满意度/会话结束等）；`src/flow.ts` 结束点升级为目标状态（满足即 `done`），新增停滞/重复检测（常规路径相同回复连续两次立即停止、pending 连续 3 次停止、连续 3 轮无新进展停止）、显式结束信号（满意度或已发人工咨询→`done`，否则 `manual` 未完成）、结构化结果 `outcome`（completed/partial/manual/unfinished）+ `evidence`（末条客服回复、已提取字段、轮次、已发送数）；结果持久化到历史任务并在工作台监控/历史详情展示。
+
+## 不做
+- 不接外部数据库/向量库/云服务，不发送知识库或采集内容到外部（仅建议草稿可选走既有 DeepSeek/Dify 调用）；不引入神经 embedding 模型（保留可插拔 embedder 接口，当前为本地哈希+同义词）；不做多轮模型对话式 RAG；不自动发送建议草稿、不把草稿接入自动流程；不改真实发送/转人工/校准/守卫逻辑；不做真实中通现场验证（本轮不发送消息）；不处理 D36-1、D46-1、D50-1 与已知边界项。
+
+## 验收
+- Python：`tests/test_rag.py` 8 条（语料/评测完整性、jieba 分词与概念、exact 查询三模式、paraphrase 与元数据过滤、uncovered 三模式全拒答、evaluate 指标/结论/markdown、向量文件与语料一致、CLI JSON）全过；全量 `Ran 116 tests OK`。
+- Node：`tests/suggest.test.ts` 8 条（模板草稿+引用、未覆盖拒答、模型 prompt 版本/规则/条目与引用校验、`[MANUAL]`/密钥/异常安全失败、空/超长拒、提示词文件、retrieveLocal 集成命中 branch-sh-01 与 uncovered 拒答、提示词路径存在）与 `tests/flow-endings.test.ts` 6 条（字段/结束信号识别、重复回复停止 unfinished、连续 3 次 pending 停止、结束语未验证 manual unfinished / 人工咨询后 done completed、物流状态 done completed + evidence、模型 `[DONE]` 但未验证 partial）全过；全量 `npm.cmd test` 209 pass / 0 fail。
+- 评测：hybrid Recall@3 100.0%（BM25 87.5%，+12.5%）、Hit@1 87.5%（BM25 75.0%）、未覆盖拒答率 100.0%、误拒率 0.0%、平均延迟 1.64ms；结论保留向量与 RRF，默认 hybrid。
+- 回归：`npm.cmd run build` 退出 0；`npm.cmd run desktop:smoke` 新增 `PASS knowledge suggest draft`（模板草稿命中 branch-sh-01、标注不自动发送、未覆盖拒答）；本轮实测 16 PASS 后在外部焦点步骤因桌面锁屏（LogonUI）阻塞，解锁后需复跑至 PASS 22；`npm.cmd run ops:check` `PASS 7 / SKIP 0`；GitHub CI success。
+
+## 欠债
+- 当前本地 embedder 为确定性哈希+同义词（非神经语义模型），换词/新业务需补同义词与语料；评测集为自建 24 条小规模，非真实标注；工作台模型生成建议草稿依赖本机 DeepSeek/Dify 密钥，本轮仅验证无密钥模板草稿与单元测试注入模型；smoke 外部焦点因锁屏未在本轮完整跑完（需解锁后复跑）；原有剩余：D36-1 观察项、D46-1 暂缓、D50-1 第二台机器；已知边界：D47-1、D44-1 费用不对账、D50-2、D30-1、D38-1、多显示器；D25/D26-1 已归档收口。
+
 # AIspider｜T2 + M｜开发第103轮：D33-1 余项真实只读复验（无代码/测试改动）
 
 ## 范围

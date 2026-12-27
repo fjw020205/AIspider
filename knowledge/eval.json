@@ -1,0 +1,33 @@
+{
+  "version": "eval-v1",
+  "updatedAt": "2026-12-27",
+  "note": "离线评测集：exact 精确词查询、paraphrase 口语化改写、uncovered 知识库未覆盖（应拒答）。唯一事实来源为 knowledge/corpus.json。",
+  "queries": [
+    {"id": "q01", "type": "exact", "query": "上海张江网点电话", "expected": ["branch-sh-01"]},
+    {"id": "q02", "type": "exact", "query": "北京海淀网点地址", "expected": ["branch-bj-01"]},
+    {"id": "q03", "type": "exact", "query": "深圳南山网点电话", "expected": ["branch-sz-01"]},
+    {"id": "q04", "type": "exact", "query": "杭州西湖网点营业时间", "expected": ["branch-hz-01", "faq-hours"]},
+    {"id": "q05", "type": "exact", "query": "人工客服服务时间", "expected": ["faq-human-time"]},
+    {"id": "q06", "type": "exact", "query": "转人工怎么操作", "expected": ["faq-human-transfer"]},
+    {"id": "q07", "type": "exact", "query": "验证码能给客服吗", "expected": ["faq-verify-code"]},
+    {"id": "q08", "type": "exact", "query": "怎么查物流", "expected": ["faq-tracking-query"]},
+
+    {"id": "q09", "type": "paraphrase", "query": "我想寄东西，上海浦东这边去哪找门店", "expected": ["branch-sh-01"]},
+    {"id": "q10", "type": "paraphrase", "query": "包裹好几天没动了怎么回事", "expected": ["faq-no-update"]},
+    {"id": "q11", "type": "paraphrase", "query": "快递一直没送到怎么办", "expected": ["faq-delivery-fail"]},
+    {"id": "q12", "type": "paraphrase", "query": "地址填错了还能改吗", "expected": ["faq-change-address"]},
+    {"id": "q13", "type": "paraphrase", "query": "我不想要了可以退回去吗", "expected": ["faq-reject"]},
+    {"id": "q14", "type": "paraphrase", "query": "东西坏了能赔吗", "expected": ["faq-insurance"]},
+    {"id": "q15", "type": "paraphrase", "query": "想开发票怎么弄", "expected": ["faq-invoice"]},
+    {"id": "q16", "type": "paraphrase", "query": "节假日在不在上班", "expected": ["faq-hours-holiday", "faq-hours"]},
+
+    {"id": "q17", "type": "uncovered", "query": "你们支持数字人民币支付吗", "expected": []},
+    {"id": "q18", "type": "uncovered", "query": "可以帮我预约体检吗", "expected": []},
+    {"id": "q19", "type": "uncovered", "query": "能帮我订一张明天去北京的机票吗", "expected": []},
+    {"id": "q20", "type": "uncovered", "query": "你们卖手机吗", "expected": []},
+    {"id": "q21", "type": "uncovered", "query": "快递员能帮我修电脑吗", "expected": []},
+    {"id": "q22", "type": "uncovered", "query": "我想投资你们的股票", "expected": []},
+    {"id": "q23", "type": "uncovered", "query": "能教我写代码吗", "expected": []},
+    {"id": "q24", "type": "uncovered", "query": "你们提供宠物寄养吗", "expected": []}
+  ]
+}

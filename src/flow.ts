@@ -2,8 +2,9 @@ import {messageBody} from './dify.ts'
 import {kefuInput} from './kefu.ts'
 import {writeModelLog} from './modelLog.ts'
 import {
-  asksOrder, classifyAgent, classifyIssue, consultationText, doneReason, draftIssue, inputIssue,
-  isTransferGoal, issueGuide, openingRule, TRANSFER, type IssueKind
+  asksOrder, classifyAgent, classifyIssue, consultationText, doneReason, draftIssue, extractGoalFields,
+  goalSatisfied, inputIssue, isEndSignal, isTransferGoal, issueGuide, mergeGoalFields, openingRule,
+  TRANSFER, type GoalFields, type IssueKind
 } from './safety.ts'
 
 export type FlowRow = {side: 'agent' | 'self' | 'unknown', text: string}
@@ -42,6 +43,15 @@ export interface FlowOptions {
   onState?: (state: FlowState) => void
 }
 
+export type FlowOutcome = 'completed' | 'partial' | 'manual' | 'unfinished'
+
+export interface FlowEvidence {
+  lastAgentReply: string
+  fields: GoalFields
+  turns: number
+  sentCount: number
+}
+
 export interface FlowResult {
   status: 'done' | 'manual'
   reason: string
@@ -52,6 +62,8 @@ export interface FlowResult {
   modelCalls: number
   issue: IssueKind
   guide: string
+  outcome: FlowOutcome
+  evidence: FlowEvidence
 }
 
 const reasonOf = (e: unknown) => e instanceof Error ? e.message : String(e)
@@ -75,6 +87,11 @@ export async function runFlow(port: FlowPort, opts: FlowOptions): Promise<FlowRe
   let humanConnected = resume?.transferConfirmed ?? false
   let turns = resume?.turns ?? 0
   const resumedWithSent = !!resume && sent.length > 0
+  let goalFields: GoalFields = {}
+  let lastAgentReply = ''
+  let lastNormalizedReply = ''
+  let noProgress = 0
+  let pendingCount = 0
 
   const checkpoint = () => {
     opts.onState?.({
@@ -88,9 +105,19 @@ export async function runFlow(port: FlowPort, opts: FlowOptions): Promise<FlowRe
     const issue = classifyIssue(reason)
     progress(phase)
     checkpoint()
+    let outcome: FlowOutcome = 'manual'
+    if(status === 'done'){
+      const verified = goalSatisfied(goal, lastAgentReply, goalFields)
+        || (isTransferGoal(goal) && humanConnected)
+        || /已收到(?:人工)?客服回复/u.test(reason)
+      outcome = verified ? 'completed' : 'partial'
+    }else if(/(?:轮次上限|重复相同回复|连续 \d+ 轮无新进展|连续等待转接 \d+ 次无进展|未确认转接人工|模型异常|模型要求人工|输出拦截|输入拦截|已结束会话但目标未完成)/u.test(reason)){
+      outcome = 'unfinished'
+    }
     return {
       status, reason, phase, sent: sent.slice(), transferAttempts, transferConfirmed: humanConnected,
-      modelCalls, issue, guide: issueGuide(issue)
+      modelCalls, issue, guide: issueGuide(issue), outcome,
+      evidence: {lastAgentReply, fields: {...goalFields}, turns, sentCount: sent.length}
     }
   }
 
@@ -211,12 +238,27 @@ export async function runFlow(port: FlowPort, opts: FlowOptions): Promise<FlowRe
     progress('等待回复')
     const reply = await port.nextAgent()
     log(`收到客服消息：${reply}`)
+    lastAgentReply = reply
+    goalFields = mergeGoalFields(goalFields, extractGoalFields(goal, reply))
+    const satisfied = goalSatisfied(goal, reply, goalFields)
     const kind = classifyAgent(reply)
     if (kind === 'verify') return result('manual', '客服索要验证码或密码，停止自动发送，请人工接管', '人工接管')
     if (kind === 'offline') return result('manual', '当前非人工服务时间，未接通人工客服，请人工服务时间再试', '人工接管')
     if (kind === 'pending') {
+      pendingCount++
       log('正在转接或排队中，不重复发送人工客服')
+      if (pendingCount >= 3) {
+        log('连续等待转接 3 次无进展，停止自动发送，请人工接管')
+        return result('manual', '连续等待转接 3 次无进展，停止自动发送，请人工接管', '人工接管')
+      }
       continue
+    }
+    pendingCount = 0
+    if (isEndSignal(reply)) {
+      if (satisfied || doneReason(goal, reply) || (humanConnected && consultationSent)) {
+        return result('done', satisfied ? '客服已结束会话，目标已完成' : '客服已结束会话', '判断结束')
+      }
+      return result('manual', '客服已结束会话但目标未完成，请人工接管', '人工接管')
     }
     if (humanConnected && consultationSent) {
       return result('done', kind === 'human' ? '已收到人工客服回复' : '已收到客服回复', '判断结束')
@@ -264,8 +306,25 @@ export async function runFlow(port: FlowPort, opts: FlowOptions): Promise<FlowRe
       continue
     }
 
+    const normalized = reply.replace(/\s+/g, '').slice(0, 120)
+    if (normalized && normalized === lastNormalizedReply) {
+      log('客服连续重复相同回复，停止自动发送，请人工接管')
+      return result('manual', '客服连续重复相同回复，停止自动发送，请人工接管', '人工接管')
+    }
+    if (normalized) lastNormalizedReply = normalized
+    if (satisfied) {
+      noProgress = 0
+    } else {
+      noProgress++
+      if (noProgress >= 3) {
+        log('连续 3 轮无新进展，停止自动发送，请人工接管')
+        return result('manual', '连续 3 轮无新进展，停止自动发送，请人工接管', '人工接管')
+      }
+    }
+
     const done = doneReason(goal, reply)
     if (done) return result('done', done, '判断结束')
+    if (satisfied) return result('done', '已获取目标信息', '判断结束')
 
     if (/网点/u.test(goal) && !branchSent) {
       progress('继续追问')

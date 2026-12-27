@@ -87,3 +87,4 @@ aside .track{margin:10px 0 8px;height:3px;border-radius:99px;background:#2c4a63}
 aside details small{display:block;margin-top:6px}
 aside p.safe{margin:16px 0 0;padding:9px 10px;border:1px solid rgba(104,234,211,.22);background:rgba(16,120,108,.16);border-radius:9px;text-align:center;font-size:11px;letter-spacing:.3px}
 @media(max-width:1080px){#app{grid-template-columns:280px minmax(0,1fr)}aside{padding:20px 14px 24px}}
+.suggest{flex:0 0 auto;max-height:34vh}.suggest-bar{display:flex;align-items:center;gap:10px;padding:12px 18px;border-bottom:1px solid #edf1f6}.suggest-bar input{flex:1;margin:0}.suggest .scroll{overflow:auto;min-height:0}

@@ -12,7 +12,8 @@ export type TaskConfig = {goal: string, order: string, method: TaskMethod, maxTu
 export type TaskRow = {side: string, text: string}
 export type TaskResult = {
   status: string, reason: string, transferAttempts: number, transferConfirmed: boolean,
-  modelCalls: number, sent: string[], issue?: string, guide?: string
+  modelCalls: number, sent: string[], issue?: string, guide?: string,
+  outcome?: string, evidence?: {lastAgentReply: string, fields: {phone?: string, status?: string, branchEntry?: boolean}, turns: number, sentCount: number}
 }
 export type TaskRecord = {
   id: string

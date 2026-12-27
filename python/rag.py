@@ -1,0 +1,569 @@
+#!/usr/bin/env python3
+"""本地知识库检索（离线）：BM25 + 本地向量 + RRF 混合检索与离线评测。
+
+只读取 knowledge/corpus.json 与 knowledge/eval.json，不连接任何外部存储或服务。
+语料为虚构示例，不含真实客户信息。向量由本地可插拔 embedder 生成（当前内置
+字符 n-gram + 同义词哈希 embedder，不依赖外部模型或密钥）。
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import math
+import re
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_CORPUS = ROOT / "knowledge" / "corpus.json"
+DEFAULT_EVAL = ROOT / "knowledge" / "eval.json"
+DEFAULT_VECTORS = ROOT / "knowledge" / "vectors.json"
+
+EMBEDDER_NAME = "local-hash-token-char-syn-v1"
+EMBED_DIM = 256
+RRF_K = 60
+BM25_K1 = 1.5
+BM25_B = 0.75
+BM25_MIN_SCORE = 1.0
+VECTOR_MIN_SCORE = 0.22
+DEFAULT_MODE = "hybrid"
+DEFAULT_TOP_K = 3
+
+STOP_WORDS = set(
+    "的 了 吗 呢 吧 啊 是 在 有 我 你 您 他 她 它 们 和 与 及 请 问 一下 怎么 如何 可以 能 哪 什么 "
+    "这个 那个 这 那 要 想 到 去 来 就 都 也 还 把 被 给 对 为 以 于 或 而 但 如果 因为 所以 "
+    "这边 那边 一个 一些 是否 能否 帮我 麻烦 谢谢 你好 您好 在不在 操作 办理 弄 去哪 找 回事 "
+    "怎么弄 怎么办 怎么样 怎么回事".split()
+)
+
+# 轻量同义词组：仅用于本地向量 embedder，帮助口语化改写命中；BM25 保持纯词项匹配。
+SYNONYM_GROUPS = [
+    ("网点", "门店", "营业点", "分部", "营业厅"),
+    ("电话", "联系电话", "号码", "联系方式", "座机"),
+    ("地址", "位置", "地点", "在哪儿", "在哪"),
+    ("营业时间", "上班", "工作时间", "服务时间", "几点", "开门"),
+    ("转人工", "人工客服", "人工", "找人工", "转接人工", "转接"),
+    ("验证码", "校验码", "动态码"),
+    ("物流", "快递", "包裹", "快件", "运单", "单号", "运单号"),
+    ("派送", "配送", "送达", "没送到", "未送达", "没收到"),
+    ("修改地址", "改地址", "地址填错", "地址错误", "更改地址"),
+    ("拒收", "退回", "退货", "不想要", "退回去"),
+    ("理赔", "赔偿", "赔付", "损坏", "坏了", "丢件"),
+    ("发票", "开票", "报销"),
+    ("节假日", "假期", "节日"),
+    ("上门取件", "预约取件", "取件"),
+    ("保价", "保险"),
+    ("查询", "查一下", "怎么查", "查看"),
+    ("停滞", "没更新", "不动", "没动", "好几天", "几天", "延迟"),
+]
+
+try:  # jieba 为可选依赖：缺失时退回字符切分，并在结果中标注 tokenizer。
+    import jieba  # type: ignore
+
+    try:
+        jieba.setLogLevel(20)
+    except Exception:
+        pass
+    TOKENIZER_NAME = "jieba"
+except Exception:  # pragma: no cover - 环境缺少 jieba 时的兜底
+    jieba = None
+    TOKENIZER_NAME = "regex-fallback"
+
+
+def load_corpus(path: Path | str = DEFAULT_CORPUS) -> dict:
+    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    entries = data.get("entries")
+    if not isinstance(entries, list) or not entries:
+        raise ValueError("语料文件缺少 entries")
+    ids = [e.get("id") for e in entries]
+    if len(ids) != len(set(ids)) or any(not isinstance(i, str) or not i for i in ids):
+        raise ValueError("语料条目 id 必须唯一且非空")
+    return data
+
+
+def load_eval(path: Path | str = DEFAULT_EVAL) -> dict:
+    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    queries = data.get("queries")
+    if not isinstance(queries, list) or not queries:
+        raise ValueError("评测集缺少 queries")
+    return data
+
+
+def normalize(text: str) -> str:
+    return re.sub(r"[^\u4e00-\u9fffA-Za-z0-9]", "", (text or "").lower())
+
+
+def tokenize(text: str) -> list[str]:
+    text = (text or "").lower()
+    if jieba is not None:
+        raw = [w.strip() for w in jieba.cut(text) if w.strip()]
+    else:
+        raw = []
+        for chunk in re.findall(r"[\u4e00-\u9fff]+", text):
+            if len(chunk) == 1:
+                raw.append(chunk)
+            else:
+                raw.extend(chunk[i : i + 2] for i in range(len(chunk) - 1))
+        raw.extend(re.findall(r"[a-z0-9]+", text))
+    tokens = []
+    for word in raw:
+        if word in STOP_WORDS:
+            continue
+        if len(word) >= 2 or re.fullmatch(r"[a-z0-9]+", word):
+            tokens.append(word)
+    return tokens
+
+
+def entry_document(entry: dict) -> str:
+    parts = [
+        str(entry.get("title", "")) * 2,
+        " ".join(entry.get("tags", [])) * 2,
+        str(entry.get("city", "")),
+        str(entry.get("branch", "")),
+        str(entry.get("phone", "")),
+        str(entry.get("address", "")),
+        str(entry.get("hours", "")),
+        str(entry.get("content", "")),
+    ]
+    return " ".join(p for p in parts if p)
+
+
+def entry_embed_text(entry: dict) -> str:
+    title = str(entry.get("title", ""))
+    tags = " ".join(entry.get("tags", []))
+    parts = [
+        title, title, title,
+        tags, tags,
+        str(entry.get("city", "")),
+        str(entry.get("branch", "")),
+        str(entry.get("phone", "")),
+        str(entry.get("address", "")),
+        str(entry.get("hours", "")),
+        str(entry.get("content", "")),
+    ]
+    return " ".join(p for p in parts if p)
+
+
+def concepts(text: str) -> set[str]:
+    """查询/文档概念集合：同义词组折叠为规范概念，其余保留词项（用于覆盖度与拒答判定）。"""
+    norm = normalize(text)
+    matched_groups = [group for group in SYNONYM_GROUPS if any(v in norm for v in group)]
+    result = {f"SYN:{group[0]}" for group in matched_groups}
+    for token in tokenize(text):
+        if any(any(token == v or token in v or v in token for v in group) for group in matched_groups):
+            continue
+        result.add(token)
+    return result
+
+
+class BM25Index:
+    def __init__(self, entries: list[dict]):
+        self.ids = [e["id"] for e in entries]
+        self.tokens = {e["id"]: tokenize(entry_document(e)) for e in entries}
+        self.lengths = {i: len(t) for i, t in self.tokens.items()}
+        self.avgdl = sum(self.lengths.values()) / max(1, len(self.lengths))
+        self.df: dict[str, int] = {}
+        for toks in self.tokens.values():
+            for token in set(toks):
+                self.df[token] = self.df.get(token, 0) + 1
+        n = max(1, len(self.ids))
+        self.idf = {
+            token: math.log(1 + (n - df + 0.5) / (df + 0.5))
+            for token, df in self.df.items()
+        }
+        self.tf = {
+            i: {tok: toks.count(tok) for tok in set(toks)}
+            for i, toks in self.tokens.items()
+        }
+
+    def scores(self, query: str) -> dict[str, float]:
+        q_tokens = tokenize(query)
+        result: dict[str, float] = {}
+        for doc_id in self.ids:
+            tf = self.tf[doc_id]
+            dl = self.lengths[doc_id]
+            score = 0.0
+            for token in q_tokens:
+                if token not in tf:
+                    continue
+                idf = self.idf.get(token, 0.0)
+                freq = tf[token]
+                denom = freq + BM25_K1 * (1 - BM25_B + BM25_B * dl / max(1e-9, self.avgdl))
+                score += idf * freq * (BM25_K1 + 1) / max(1e-9, denom)
+            if score > 0:
+                result[doc_id] = round(score, 6)
+        return result
+
+
+class LocalHashEmbedder:
+    """可插拔本地 embedder：字符 2/3-gram + 同义词规范词的哈希向量。"""
+
+    name = EMBEDDER_NAME
+    dim = EMBED_DIM
+
+    def embed(self, text: str) -> list[float]:
+        norm = normalize(text)
+        features: list[str] = []
+        # 词级特征为主（精确词/网点名/电话号码），字符 2-gram 仅作形态补充。
+        for token in tokenize(text):
+            features.extend([f"W:{token}"] * 2)
+            if re.fullmatch(r"[\u4e00-\u9fff]+", token) and len(token) >= 2:
+                for i in range(len(token) - 1):
+                    features.append(f"C:{token[i:i+2]}")
+            elif re.fullmatch(r"[a-z0-9]+", token):
+                features.append(f"W:{token}")
+        # 同义词规范词：帮助口语化改写命中同义条目。
+        for group in SYNONYM_GROUPS:
+            if any(variant in norm for variant in group):
+                features.extend([f"SYN:{group[0]}"] * 4)
+                for token in tokenize(group[0]):
+                    features.extend([f"W:{token}"] * 2)
+        vec = [0.0] * self.dim
+        for feature in features:
+            digest = int(hashlib.md5(feature.encode("utf-8")).hexdigest(), 16)
+            vec[digest % self.dim] += 1.0
+        normv = math.sqrt(sum(v * v for v in vec))
+        if normv <= 0:
+            return vec
+        return [round(v / normv, 6) for v in vec]
+
+
+def cosine(a: list[float], b: list[float]) -> float:
+    if len(a) != len(b) or not a:
+        return 0.0
+    return sum(x * y for x, y in zip(a, b))
+
+
+def build_vectors(entries: list[dict], embedder: LocalHashEmbedder | None = None) -> dict:
+    embedder = embedder or LocalHashEmbedder()
+    return {e["id"]: embedder.embed(entry_embed_text(e)) for e in entries}
+
+
+def save_vectors(entries: list[dict], corpus_version: str, path: Path | str = DEFAULT_VECTORS) -> Path:
+    embedder = LocalHashEmbedder()
+    payload = {
+        "version": corpus_version,
+        "embedder": embedder.name,
+        "dim": embedder.dim,
+        "entries": build_vectors(entries, embedder),
+    }
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    return target
+
+
+class RagIndex:
+    def __init__(
+        self,
+        corpus: dict,
+        embedder: LocalHashEmbedder | None = None,
+        vectors: dict | None = None,
+    ):
+        self.corpus = corpus
+        self.entries: list[dict] = list(corpus["entries"])
+        self.by_id = {e["id"]: e for e in self.entries}
+        self.embedder = embedder or LocalHashEmbedder()
+        self.bm25 = BM25Index(self.entries)
+        self.vectors = vectors if vectors is not None else build_vectors(self.entries, self.embedder)
+        self.doc_concepts = {e["id"]: concepts(entry_document(e)) for e in self.entries}
+
+    def _filtered_ids(self, city: str | None, entry_type: str | None) -> list[str]:
+        ids = []
+        for entry in self.entries:
+            if city and str(entry.get("city", "")) != city:
+                continue
+            if entry_type and str(entry.get("type", "")) != entry_type:
+                continue
+            ids.append(entry["id"])
+        return ids
+
+    def search(
+        self,
+        query: str,
+        mode: str = DEFAULT_MODE,
+        top_k: int = DEFAULT_TOP_K,
+        city: str | None = None,
+        entry_type: str | None = None,
+    ) -> dict:
+        if mode not in {"bm25", "vector", "hybrid"}:
+            raise ValueError(f"不支持的检索模式：{mode}")
+        allowed = set(self._filtered_ids(city, entry_type))
+        bm25_all = {k: v for k, v in self.bm25.scores(query).items() if k in allowed}
+        qvec = self.embedder.embed(query)
+        vector_all = {
+            i: round(cosine(qvec, self.vectors[i]), 6)
+            for i in allowed
+            if i in self.vectors and cosine(qvec, self.vectors[i]) > 0
+        }
+        query_concepts = concepts(query)
+
+        def coverage(doc_id: str) -> float:
+            if not query_concepts:
+                return 0.0
+            doc_set = self.doc_concepts.get(doc_id, set())
+            matched = 0
+            for q_concept in query_concepts:
+                if q_concept in doc_set:
+                    matched += 1
+                    continue
+                if q_concept.startswith("SYN:"):
+                    continue
+                # 中文组合词（如“上海浦东”）与文档词项（“上海”“浦东”）做包含匹配。
+                if any(
+                    not d.startswith("SYN:")
+                    and len(q_concept) >= 2
+                    and len(d) >= 2
+                    and (q_concept in d or d in q_concept)
+                    for d in doc_set
+                ):
+                    matched += 1
+            return matched / len(query_concepts)
+
+        def acceptable(doc_id: str) -> bool:
+            cov = coverage(doc_id)
+            bm25_score = bm25_all.get(doc_id, 0.0)
+            vec_score = vector_all.get(doc_id, 0.0)
+            if cov < 0.4:
+                return False
+            if mode == "bm25":
+                return bm25_score >= BM25_MIN_SCORE
+            if mode == "vector":
+                return vec_score >= VECTOR_MIN_SCORE
+            # hybrid：双路都弱，或向量弱且覆盖度不够高时拒答，避免仅凭城市/泛词误命中。
+            if bm25_score < BM25_MIN_SCORE and vec_score < VECTOR_MIN_SCORE:
+                return False
+            if vec_score < VECTOR_MIN_SCORE and cov < 0.6:
+                return False
+            return True
+
+        if mode == "bm25":
+            ranked = sorted(bm25_all.items(), key=lambda kv: (-kv[1], kv[0]))
+        elif mode == "vector":
+            ranked = sorted(vector_all.items(), key=lambda kv: (-kv[1], kv[0]))
+        else:
+            bm25_ranked = sorted(
+                ((k, v) for k, v in bm25_all.items() if v > 0),
+                key=lambda kv: (-kv[1], kv[0]),
+            )[:20]
+            vec_ranked = sorted(
+                ((k, v) for k, v in vector_all.items() if v >= VECTOR_MIN_SCORE * 0.5),
+                key=lambda kv: (-kv[1], kv[0]),
+            )[:20]
+            rrf: dict[str, float] = {}
+            for rank, (doc_id, _) in enumerate(bm25_ranked, 1):
+                rrf[doc_id] = rrf.get(doc_id, 0.0) + 1.0 / (RRF_K + rank)
+            for rank, (doc_id, _) in enumerate(vec_ranked, 1):
+                rrf[doc_id] = rrf.get(doc_id, 0.0) + 1.0 / (RRF_K + rank)
+            ranked = sorted(rrf.items(), key=lambda kv: (-kv[1], -bm25_all.get(kv[0], 0.0), kv[0]))
+
+        accepted = [(doc_id, score) for doc_id, score in ranked if acceptable(doc_id)]
+        refused = not accepted
+        hits = []
+        if not refused:
+            for doc_id, score in accepted[: max(1, top_k)]:
+                entry = self.by_id[doc_id]
+                hits.append(
+                    {
+                        "id": doc_id,
+                        "title": entry.get("title", ""),
+                        "type": entry.get("type", ""),
+                        "city": entry.get("city", ""),
+                        "phone": entry.get("phone", ""),
+                        "content": entry.get("content", ""),
+                        "score": round(score, 6),
+                        "bm25Score": round(bm25_all.get(doc_id, 0.0), 6),
+                        "vectorScore": round(vector_all.get(doc_id, 0.0), 6),
+                    }
+                )
+        return {
+            "query": query,
+            "mode": mode,
+            "refused": refused,
+            "reason": "知识库未覆盖，请人工处理" if refused else "",
+            "tokenizer": TOKENIZER_NAME,
+            "embedder": self.embedder.name,
+            "hits": hits,
+        }
+
+
+def evaluate(
+    corpus: dict | None = None,
+    eval_set: dict | None = None,
+    modes: tuple[str, ...] = ("bm25", "vector", "hybrid"),
+    top_k: int = DEFAULT_TOP_K,
+) -> dict:
+    corpus = corpus or load_corpus()
+    eval_set = eval_set or load_eval()
+    index = RagIndex(corpus)
+    results: dict[str, dict] = {}
+    for mode in modes:
+        rows = []
+        covered = 0
+        uncovered = 0
+        recall_hits = 0
+        top1_hits = 0
+        refused_uncovered = 0
+        false_refusals = 0
+        latencies = []
+        for item in eval_set["queries"]:
+            started = time.perf_counter()
+            res = index.search(item["query"], mode=mode, top_k=top_k)
+            latencies.append((time.perf_counter() - started) * 1000.0)
+            expected = list(item.get("expected") or [])
+            got = [h["id"] for h in res["hits"]]
+            row = {
+                "id": item["id"],
+                "type": item["type"],
+                "query": item["query"],
+                "expected": expected,
+                "got": got,
+                "refused": res["refused"],
+                "latencyMs": round(latencies[-1], 3),
+                "ok": False,
+            }
+            if item["type"] == "uncovered":
+                uncovered += 1
+                row["ok"] = bool(res["refused"] or not got)
+                if row["ok"]:
+                    refused_uncovered += 1
+            else:
+                covered += 1
+                if res["refused"]:
+                    false_refusals += 1
+                if any(e in got for e in expected):
+                    recall_hits += 1
+                    row["ok"] = True
+                    if got and got[0] in expected:
+                        top1_hits += 1
+            rows.append(row)
+        results[mode] = {
+            "recall3": round(recall_hits / max(1, covered), 4),
+            "hit1": round(top1_hits / max(1, covered), 4),
+            "refusalRate": round(refused_uncovered / max(1, uncovered), 4),
+            "falseRefusalRate": round(false_refusals / max(1, covered), 4),
+            "avgLatencyMs": round(sum(latencies) / max(1, len(latencies)), 3),
+            "covered": covered,
+            "uncovered": uncovered,
+            "rows": rows,
+        }
+    return {
+        "corpusVersion": corpus.get("version", ""),
+        "evalVersion": eval_set.get("version", ""),
+        "tokenizer": TOKENIZER_NAME,
+        "embedder": EMBEDDER_NAME,
+        "topK": top_k,
+        "modes": results,
+    }
+
+
+def conclusion_text(report: dict) -> str:
+    bm25 = report["modes"].get("bm25", {})
+    hybrid = report["modes"].get("hybrid", {})
+    delta = float(hybrid.get("recall3", 0)) - float(bm25.get("recall3", 0))
+    refusal_delta = float(hybrid.get("refusalRate", 0)) - float(bm25.get("refusalRate", 0))
+    if delta >= 0.05 and refusal_delta >= -0.05:
+        return (
+            f"混合检索（BM25 + 本地向量 + RRF）Recall@3 为 {hybrid.get('recall3', 0):.1%}，"
+            f"较 BM25 的 {bm25.get('recall3', 0):.1%} 提升 {delta:+.1%}；未覆盖拒答率 "
+            f"{hybrid.get('refusalRate', 0):.1%}（BM25 为 {bm25.get('refusalRate', 0):.1%}）。"
+            "提升明显，保留向量与 RRF 混合检索，默认模式为 hybrid。"
+        )
+    return (
+        f"混合检索 Recall@3 为 {hybrid.get('recall3', 0):.1%}，与 BM25 的 "
+        f"{bm25.get('recall3', 0):.1%} 差异 {delta:+.1%}（不显著），按约定不将向量作为默认检索；"
+        "默认使用 BM25，向量与 RRF 混合保留为可切换能力。"
+    )
+
+
+def render_markdown(report: dict) -> str:
+    lines = [
+        "# 知识库检索离线评测报告",
+        "",
+        f"- 语料版本：{report['corpusVersion']}；评测集版本：{report['evalVersion']}",
+        f"- 分词器：{report['tokenizer']}；向量 embedder：{report['embedder']}",
+        f"- 评估指标：Recall@3 / Hit@1（Top1 命中）/ 未覆盖拒答率 / 误拒率 / 平均延迟（毫秒）",
+        f"- 结论：{conclusion_text(report)}",
+        "",
+        "| 模式 | Recall@3 | Hit@1 | 未覆盖拒答率 | 误拒率 | 平均延迟(ms) |",
+        "|---|---:|---:|---:|---:|---:|",
+    ]
+    for mode in ("bm25", "vector", "hybrid"):
+        item = report["modes"].get(mode)
+        if not item:
+            continue
+        lines.append(
+            f"| {mode} | {item['recall3']:.1%} | {item['hit1']:.1%} | "
+            f"{item['refusalRate']:.1%} | {item['falseRefusalRate']:.1%} | {item['avgLatencyMs']:.2f} |"
+        )
+    lines += ["", "## 逐条明细（hybrid）", "", "| 编号 | 类型 | 查询 | 期望 | 实际 Top3 | 拒答 | 结果 |", "|---|---|---|---|---|---|---|"]
+    hybrid = report["modes"].get("hybrid", {})
+    for row in hybrid.get("rows", []):
+        lines.append(
+            f"| {row['id']} | {row['type']} | {row['query']} | {', '.join(row['expected']) or '-'} | "
+            f"{', '.join(row['got']) or '-'} | {'是' if row['refused'] else '否'} | {'通过' if row['ok'] else '失败'} |"
+        )
+    lines += [
+        "",
+        "## 说明",
+        "",
+        "- 语料为本地虚构示例（knowledge/corpus.json），不含真实客户数据，不连接外部存储或服务。",
+        "- 当前向量 embedder 为本地确定性哈希（字符 2/3-gram + 轻量同义词规范），不是神经 embedding 模型；",
+        "  如需接入 bge-small-zh 等本地模型，只需替换 LocalHashEmbedder 接口并重跑本评测。",
+        "- 评测命令：`.venv\\Scripts\\python.exe python\\rag.py eval --markdown docs\\知识库检索评测报告.md`",
+        "",
+    ]
+    return "\n".join(lines)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="本地知识库检索与离线评测")
+    sub = parser.add_subparsers(dest="command", required=True)
+    build_p = sub.add_parser("build", help="生成并保存本地向量文件")
+    build_p.add_argument("--corpus", default=str(DEFAULT_CORPUS))
+    build_p.add_argument("--vectors", default=str(DEFAULT_VECTORS))
+    retrieve_p = sub.add_parser("retrieve", help="检索知识库并输出 JSON")
+    retrieve_p.add_argument("--query", required=True)
+    retrieve_p.add_argument("--mode", default=DEFAULT_MODE, choices=["bm25", "vector", "hybrid"])
+    retrieve_p.add_argument("--topK", type=int, default=DEFAULT_TOP_K)
+    retrieve_p.add_argument("--city", default=None)
+    retrieve_p.add_argument("--type", dest="entry_type", default=None)
+    retrieve_p.add_argument("--corpus", default=str(DEFAULT_CORPUS))
+    eval_p = sub.add_parser("eval", help="运行离线评测并输出报告")
+    eval_p.add_argument("--corpus", default=str(DEFAULT_CORPUS))
+    eval_p.add_argument("--eval", dest="eval_path", default=str(DEFAULT_EVAL))
+    eval_p.add_argument("--topK", type=int, default=DEFAULT_TOP_K)
+    eval_p.add_argument("--json", action="store_true", help="只输出 JSON")
+    eval_p.add_argument("--markdown", default=None, help="写入 Markdown 报告路径")
+    args = parser.parse_args(argv)
+
+    if args.command == "build":
+        corpus = load_corpus(args.corpus)
+        target = save_vectors(corpus["entries"], corpus.get("version", ""), args.vectors)
+        print(json.dumps({"ok": True, "vectors": str(target), "entries": len(corpus["entries"])}, ensure_ascii=False))
+        return 0
+    if args.command == "retrieve":
+        corpus = load_corpus(args.corpus)
+        index = RagIndex(corpus)
+        result = index.search(args.query, mode=args.mode, top_k=args.topK, city=args.city, entry_type=args.entry_type)
+        print(json.dumps(result, ensure_ascii=False))
+        return 0
+    report = evaluate(load_corpus(args.corpus), load_eval(args.eval_path), top_k=args.topK)
+    markdown = render_markdown(report)
+    if args.markdown:
+        target = Path(args.markdown)
+        if not target.is_absolute():
+            target = ROOT / target
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(markdown, encoding="utf-8")
+    if args.json:
+        print(json.dumps(report, ensure_ascii=False))
+    else:
+        print(markdown)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

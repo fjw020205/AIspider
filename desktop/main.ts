@@ -20,6 +20,7 @@ import {runWorkflowSession,validateWorkflowRun} from '../src/workflowRun.ts'
 import {actionArea} from '../src/workflow.ts'
 import {createWorkflowStore,defaultWorkflowFile} from '../src/workflowStore.ts'
 import {LAST_FRAME_KEY,RUN_LOGS_KEY} from '../src/viewSnapshot.ts'
+import {suggestDraft} from '../src/suggest.ts'
 
 const smoke=process.argv.includes('--smoke')
 const smokeUserData=join(tmpdir(),'aispider-smoke-userdata')
@@ -159,6 +160,14 @@ else app.whenReady().then(async()=>{
       }
       case 'status': return keys?.status()??{Dify:false,DeepSeek:false}
       case 'check': return probeModel(name)
+      case 'suggest': {
+        const query=typeof payload?.query==='string'?payload.query.trim():''
+        if(!query||query.length>1000) throw Error('请输入 1–1000 字的问题')
+        if(task||driver||flow||wf||checking) throw Error('任务运行中，暂不可生成建议草稿')
+        const service=(['DeepSeek','Dify'] as const).find(item=>!!keys?.key(item))
+        const model=service&&keys?async(prompt:string)=>workflowModel(prompt,service,keys.key(service)):undefined
+        return suggestDraft(query,{model})
+      }
       case 'cancelSimulation':
         task?.steps.return(undefined)
         task=undefined
@@ -261,7 +270,7 @@ else app.whenReady().then(async()=>{
             const issue=handoff&&result.status==='manual'?result.issue:undefined
             const guide=issue?result.guide:undefined
             record.issue=issue; record.guide=guide
-            record.result={status:result.status,reason:result.reason,transferAttempts:result.transferAttempts,transferConfirmed:result.transferConfirmed,modelCalls:result.modelCalls,sent:result.sent.slice(),issue,guide}
+            record.result={status:result.status,reason:result.reason,transferAttempts:result.transferAttempts,transferConfirmed:result.transferConfirmed,modelCalls:result.modelCalls,sent:result.sent.slice(),issue,guide,outcome:result.outcome,evidence:result.evidence}
             persist()
             emit({kind:'result',...result,issue,guide,control:control.state()})
           } catch(error) {
@@ -767,6 +776,29 @@ else app.whenReady().then(async()=>{
   await wc.executeJavaScript(`window.desk.stop('zhongtong')`)
   if(!win.isVisible() || !win.isFocused()) throw Error('中通结束后工作台未回到前台')
   console.log('PASS return focus')
+  const suggestUi=await wc.executeJavaScript(`(async()=>{
+    const wait=ms=>new Promise(r=>setTimeout(r,ms))
+    const text=()=>document.body.innerText
+    const parts=()=>{
+      const section=[...document.querySelectorAll('main section')].find(s=>s.querySelector('h3')?.textContent?.includes('知识库建议草稿'))
+      return {section,input:section?.querySelector('input'),btn:section?[...section.querySelectorAll('button')].find(b=>b.textContent?.includes('生成建议草稿')):undefined}
+    }
+    const ask=async(query,until)=>{
+      const {input,btn}=parts()
+      if(!input||!btn) return false
+      input.value=query; input.dispatchEvent(new Event('input')); await Promise.resolve()
+      btn.click()
+      for(let i=0;i<400&&!until(text());i++) await wait(50)
+      return until(text())
+    }
+    const first=await ask('上海张江网点电话',t=>t.includes('已生成建议草稿（未发送）'))
+    const t=text()
+    const draftOk=first&&t.includes('branch-sh-01')&&t.includes('仅供参考，不自动发送')&&t.includes('本地模板')&&!t.includes('待模拟提交')
+    const second=await ask('可以帮我预约体检吗',t=>t.includes('未生成：知识库未覆盖，请人工处理'))
+    return {ok:draftOk&&second,draftOk,second,citation:t.includes('branch-sh-01')}
+  })()`)
+  if(!suggestUi.ok) throw Error('知识库建议草稿检查失败 '+JSON.stringify(suggestUi))
+  console.log('PASS knowledge suggest draft')
   if(process.platform==='win32') for(const minimized of [false,true]){
     if(minimized) win.minimize()
     const other=spawn(fileURLToPath(new URL('../.venv/Scripts/python.exe',import.meta.url)),['-u','-c',`

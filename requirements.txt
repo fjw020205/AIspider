@@ -4,3 +4,4 @@ mss
 rapidocr-onnxruntime
 opencv-python
 numpy
+jieba

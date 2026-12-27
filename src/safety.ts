@@ -82,6 +82,42 @@ export function doneReason(goal: string, text: string) {
   return ''
 }
 
+export interface GoalFields {
+  phone?: string
+  status?: string
+  branchEntry?: boolean
+}
+
+export function extractGoalFields(_goal: string, text: string): GoalFields {
+  const value = (text ?? '').normalize('NFKC')
+  const fields: GoalFields = {}
+  const phone = value.match(/(?:\+?86[- ]?)?1[3-9]\d{9}|0\d{2,3}[- ]?\d{3,4}[- ]?\d{4}/)
+  if (phone) fields.phone = phone[0].trim()
+  const status = value.match(/(?:已签收|派送中|运输中|已揽收|派件中|待取件|已退回|预计[^，。；\n]{0,12}送达)/)
+  if (status) fields.status = status[0]
+  if (/(?:查询网点|网点号码).*(?:入口|点击|地址|蓝色|下方)|点击下方.*(?:网点|入口)|【查询网点入口】/u.test(value)) fields.branchEntry = true
+  return fields
+}
+
+export function mergeGoalFields(prev: GoalFields, next: GoalFields): GoalFields {
+  const merged: GoalFields = {...prev}
+  if (next.phone) merged.phone = next.phone
+  if (next.status) merged.status = next.status
+  if (next.branchEntry) merged.branchEntry = true
+  return merged
+}
+
+export function goalSatisfied(goal: string, text: string, fields: GoalFields = {}): boolean {
+  if (doneReason(goal, text)) return true
+  if (/网点/u.test(goal) && fields.phone) return true
+  if (/(?:单号|快递|物流|到哪|进度|派送)/u.test(goal) && fields.status) return true
+  return false
+}
+
+export function isEndSignal(text: string): boolean {
+  return /(?:祝您生活愉快|感谢您的咨询|感谢您的来电|本次服务(?:已)?结束|服务已结束|会话(?:即将)?结束|请(?:您)?(?:对本次服务)?(?:进行)?评价|满意度(?:评价|调查)|如无其他问题|再见|拜拜)/u.test(text ?? '')
+}
+
 export function asksOrder(text: string) {
   return /(?:(?:请|麻烦)?(?:提供|输入|发送|告知).*(?:单号|运单号)|根据单号查物流|输入.*运单号)/u.test(text)
 }

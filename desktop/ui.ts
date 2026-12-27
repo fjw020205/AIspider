@@ -7,6 +7,7 @@ import type {TaskRecord} from '../src/taskStore.ts'
 import {TASK_CONFIG_KEY,parseTaskConfig} from '../src/taskConfig.ts'
 import {LAST_FRAME_KEY,RUN_LOGS_KEY,parseFrame,parseLogs,serializeFrame,serializeLogs} from '../src/viewSnapshot.ts'
 import type {ModelCallRow,ModelCallSummary} from '../src/modelLog.ts'
+import type {SuggestResult} from '../src/suggest.ts'
 import {conditionValue,conditionWithOp,demoWorkflow,runWorkflow,validateWorkflow,type WorkflowActionOp,type WorkflowConditionOp,type WorkflowResult,type WorkflowStep} from '../src/workflow.ts'
 const api=window.desk
 const simulation=shallowRef<Snapshot>(), scenario=ref('normal')
@@ -45,7 +46,17 @@ const target=ref<Target>(''), strategy=ref<Method>('auto'), period=ref('0')
 const flowGoal=ref(''), flowOrder=ref(''), flowTurns=ref('8'), flowTimeout=ref('60')
 const flowActive=ref(false), flowPaused=ref(false)
 const flowPhase=ref(''), flowSteps=ref<string[]>([]), flowRows=shallowRef<{side:string,text:string}[]>([])
-const flowResult=shallowRef<{status:string,reason:string,transferAttempts:number,transferConfirmed:boolean,modelCalls:number,sent?:string[],issue?:string,guide?:string}|undefined>()
+const flowResult=shallowRef<{status:string,reason:string,transferAttempts:number,transferConfirmed:boolean,modelCalls:number,sent?:string[],issue?:string,guide?:string,outcome?:string,evidence?:{lastAgentReply:string,fields:{phone?:string,status?:string,branchEntry?:boolean},turns:number,sentCount:number}}|undefined>()
+const outcomeLabel:Record<string,string>={completed:'已完成',partial:'部分完成',manual:'需人工',unfinished:'未完成'}
+const suggestQuery=ref(''), suggestResult=shallowRef<SuggestResult|undefined>(), suggestLoading=ref(false)
+async function runSuggest(){
+  const query=suggestQuery.value.trim()
+  if(!query){suggestResult.value={ok:false,reason:'请先输入要咨询的问题',promptVersion:'',modelUsed:false}; return}
+  suggestLoading.value=true
+  try{suggestResult.value=await api.suggest(query)}
+  catch(error){suggestResult.value={ok:false,reason:(error instanceof Error?error.message:String(error)).split('Error: ').at(-1)!.replace(/^Error invoking remote method '[^']+':\s*/,''),promptVersion:'',modelUsed:false}}
+  finally{suggestLoading.value=false}
+}
 const history=shallowRef<TaskRecord[]>([]), historyId=ref(''), flowChecked=ref(false), historyConfirm=ref(false)
 const historyLabel:Record<string,string>={running:'运行中',done:'已完成',manual:'待人工接管',stopped:'已停止',error:'异常中断',interrupted:'异常退出 · 待核对'}
 const canResume=(item?:TaskRecord)=>!!item?.checkpoint&&['interrupted','manual','stopped','error'].includes(item.status)
@@ -901,6 +912,8 @@ createApp({setup(){
                 h('div',{class:'row'},[h('small','识别区域'),h('div',`X ${left}–${right}% / Y ${top}–${bottom}% · ${methodLabel}`)]),
                 h('div',{class:'row'},[h('small','对话记录'),h('div',flowRows.value.length?flowRows.value.map((row,i)=>h('div',{key:i},`${row.side==='agent'?'客服':row.side==='self'?'我方':'未知'}：${row.text}`)):'尚无对话记录')]),
                 flowResult.value?h('div',{class:'row'},[h('small','结果'),h('div',`${flowResult.value.status==='done'?'完成':flowResult.value.status==='manual'?'需人工接管':flowResult.value.status==='stopped'?'已停止':'异常'} · ${flowResult.value.reason}`)]):null,
+                flowResult.value?.outcome?h('div',{class:'row'},[h('small','结构化结果'),h('div',`${outcomeLabel[flowResult.value.outcome]??flowResult.value.outcome}（${flowResult.value.outcome}）`)]):null,
+                flowResult.value?.evidence?h('div',{class:'row'},[h('small','结果证据'),h('div',`轮次 ${flowResult.value.evidence.turns} · 已发送 ${flowResult.value.evidence.sentCount} 条 · 字段 ${JSON.stringify(flowResult.value.evidence.fields)}${flowResult.value.evidence.lastAgentReply?` · 末条客服回复：${flowResult.value.evidence.lastAgentReply.slice(0,120)}`:''}`)]):null,
                 flowResult.value?.issue?h('div',{class:'row'},[h('small','异常类型'),h('div',flowResult.value.issue)]):null,
                 flowResult.value?.guide?h('div',{class:'row'},[h('small','人工接管建议'),h('div',flowResult.value.guide)]):null,
                 flowResult.value?h('div',{class:'row'},[h('small','转人工'),h('div',`请求 ${flowResult.value.transferAttempts} 次 · ${flowResult.value.transferConfirmed?'已确认接入':'未确认接入'}`)]):null,
@@ -921,6 +934,21 @@ createApp({setup(){
                 },active&&!paused):null])):h('footer',f?'未识别到文字，可切换至本地 OCR':'尚无结果'))]),
             h('section',{class:'logs'},[h('h3','运行日志'),h('div',{class:'scroll'},logs.value.map(s=>h('div',s)))])
           ])
-        ])])]
+        ]),
+        h('section',{class:'suggest'},[
+          h('h3','知识库建议草稿 · 仅供参考，不自动发送'),
+          h('div',{class:'suggest-bar'},[
+            h('input',{type:'text',value:suggestQuery.value,placeholder:'输入客户问题，例如：上海网点电话是多少',disabled:suggestLoading.value,onInput:(e:Event)=>{suggestQuery.value=(e.target as HTMLInputElement).value},onKeydown:(e:KeyboardEvent)=>{if(e.key==='Enter') void runSuggest()}}),
+            button(suggestLoading.value?'生成中…':'生成建议草稿',()=>void runSuggest(),suggestLoading.value,'primary')
+          ]),
+          suggestResult.value?h('div',{class:'scroll'},[
+            h('div',{class:'row'},[h('small','状态'),h('div',suggestResult.value.ok?'已生成建议草稿（未发送）':'未生成：'+(suggestResult.value.reason??'知识库未覆盖，请人工处理'))]),
+            suggestResult.value.draft?h('div',{class:'row'},[h('small','建议草稿（仅供参考，不自动发送）'),h('div',suggestResult.value.draft)]):null,
+            suggestResult.value.citations?.length?h('div',{class:'row'},[h('small','引用条目'),h('div',suggestResult.value.citations.map(item=>`[${item.id}] ${item.title}${item.phone?`（电话：${item.phone}）`:''}`).join('\n'))]):null,
+            suggestResult.value.warning?h('div',{class:'row'},[h('small','提示'),h('div',suggestResult.value.warning)]):null,
+            h('div',{class:'row'},[h('small','版本'),h('div',`提示词 ${suggestResult.value.promptVersion||'-'} · 模式 ${suggestResult.value.mode??'-'} · ${suggestResult.value.modelUsed?'模型生成':'本地模板'}`)])
+          ]):null
+        ])
+      ])]
   }
 }}).mount('#app')
