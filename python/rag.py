@@ -40,7 +40,7 @@ SENSITIVE_PATTERNS = [
     re.compile(r"机主|查.{0,6}手机号.{0,6}(是谁|机主|实名)"),
 ]
 EVAL_THRESHOLDS = {
-    "hybrid": {"recall3": 0.90, "hit1": 0.80, "refusalRate": 0.95, "falseRefusalRate": 0.10, "allExpectedRate": 0.50},
+    "hybrid": {"recall3": 0.90, "hit1": 0.80, "refusalRate": 0.95, "falseRefusalRate": 0.10, "allExpectedRate": 0.90},
     "bm25": {"recall3": 0.80, "refusalRate": 0.90},
 }
 
@@ -278,6 +278,21 @@ def save_vectors(entries: list[dict], corpus_version: str, path: Path | str = DE
     return target
 
 
+QUERY_SPLIT_PATTERN = re.compile(r"[，,。；;？?！!\n]|以及|并且|还有|(?<=.{2})和(?=.{2})")
+
+
+def split_query(query: str) -> list[str]:
+    """把多意图问句按标点/连接词拆成子查询；单意图原样返回。"""
+    text = str(query or "").strip()
+    if not text:
+        return []
+    parts = [part.strip() for part in QUERY_SPLIT_PATTERN.split(text)]
+    parts = [part for part in parts if len(part) >= 2]
+    if len(parts) <= 1:
+        return [text]
+    return parts
+
+
 class RagIndex:
     def __init__(
         self,
@@ -325,6 +340,64 @@ class RagIndex:
                 "hits": [],
             }
         allowed = set(self._filtered_ids(city, entry_type))
+        if mode == "hybrid":
+            sub_queries = split_query(query)
+            if len(sub_queries) > 1:
+                return self._search_multi(query, sub_queries, top_k, allowed)
+        return self._search_single(query, mode, top_k, allowed)
+
+    def _search_multi(self, query: str, sub_queries: list[str], top_k: int, allowed: set[str]) -> dict:
+        merged: dict[str, dict] = {}
+        lists = [self._search_single(query, "hybrid", max(top_k, 5), allowed)]
+        for sub_query in sub_queries:
+            lists.append(self._search_single(sub_query, "hybrid", max(top_k, 5), allowed))
+        for result in lists:
+            if result["refused"]:
+                continue
+            for rank, hit in enumerate(result["hits"], 1):
+                doc_id = hit["id"]
+                add = 1.0 / (RRF_K + rank)
+                slot = merged.setdefault(
+                    doc_id,
+                    {"score": 0.0, "bm25Score": hit["bm25Score"], "vectorScore": hit["vectorScore"]},
+                )
+                slot["score"] += add
+                slot["bm25Score"] = max(slot["bm25Score"], hit["bm25Score"])
+                slot["vectorScore"] = max(slot["vectorScore"], hit["vectorScore"])
+        ranked = sorted(
+            merged.items(),
+            key=lambda kv: (-kv[1]["score"], -kv[1]["bm25Score"], kv[0]),
+        )
+        refused = not ranked
+        hits = []
+        if not refused:
+            for doc_id, scores in ranked[: max(1, top_k)]:
+                entry = self.by_id[doc_id]
+                hits.append(
+                    {
+                        "id": doc_id,
+                        "title": entry.get("title", ""),
+                        "type": entry.get("type", ""),
+                        "city": entry.get("city", ""),
+                        "phone": entry.get("phone", ""),
+                        "content": entry.get("content", ""),
+                        "score": round(scores["score"], 6),
+                        "bm25Score": round(scores["bm25Score"], 6),
+                        "vectorScore": round(scores["vectorScore"], 6),
+                    }
+                )
+        return {
+            "query": query,
+            "mode": "hybrid",
+            "subQueries": sub_queries,
+            "refused": refused,
+            "reason": REASON_UNCOVERED if refused else "",
+            "tokenizer": TOKENIZER_NAME,
+            "embedder": self.embedder.name,
+            "hits": hits,
+        }
+
+    def _search_single(self, query: str, mode: str, top_k: int, allowed: set[str]) -> dict:
         bm25_all = {k: v for k, v in self.bm25.scores(query).items() if k in allowed}
         qvec = self.embedder.embed(query)
         vector_all = {
@@ -676,6 +749,7 @@ def render_markdown(report: dict) -> str:
         "",
         "- 语料为本地虚构示例（knowledge/corpus.json），不含真实客户数据，不连接外部存储或服务。",
         "- 评测集分类：exact 精确词、paraphrase 口语化改写、multi 多意图组合（看全期望命中率）、uncovered 知识库未覆盖、adversarial 越权/敏感/越界请求（应拒答）。",
+        "- hybrid 多意图拆分：含标点或连接词（以及/并且/还有/和）的问句拆成子查询，原问句与各子查询分别检索后再做 RRF 融合（避免子查询挤掉单意图 Top1；BM25/vector 不拆分，作为对照）。",
         "- 当前向量 embedder 为本地确定性哈希（词项 + 字符 2-gram + 轻量同义词规范），不是神经 embedding 模型；",
         "  如需接入 bge-small-zh 等本地模型，只需替换 LocalHashEmbedder 接口并重跑本评测。",
         "- 评测命令：`.venv\\Scripts\\python.exe python\\rag.py eval --markdown docs\\知识库检索评测报告.md`",

@@ -1,3 +1,25 @@
+# AIspider｜T2 + M｜开发第106轮：hybrid 多意图子查询拆分 + RRF 融合与全期望命中率门禁
+
+## 范围
+- `python/rag.py` 新增 `QUERY_SPLIT_PATTERN` 与 `split_query`：多意图问句按标点（，,。；;？?！!换行）或连接词（以及/并且/还有/和，且两侧各≥2 字）拆成子查询，单意图原样返回；将原检索逻辑抽为 `_search_single`，hybrid 多子查询走 `_search_multi`。
+- `_search_multi` 把「原问句 + 各子查询」各自检索的命中列表做 RRF 融合（每个列表 rank 累加 `1/(RRF_K+rank)`，BM25/向量分取最大值，按融合分降序、BM25 分、id 排序，输出 `subQueries`）；子查询均拒答时整体拒答。
+- 门禁阈值 `EVAL_THRESHOLDS['hybrid']['allExpectedRate']` 从 0.50 提到 0.90，锁定多意图回归。
+- `render_markdown` 说明补充 hybrid 多意图拆分与 RRF 融合口径（BM25/vector 不拆分，作为对照）；重生成 `docs/知识库检索评测报告.md`。
+- 测试 `tests/test_rag.py` 增到 11 条：新增 `test_hybrid_decomposes_multi_intent_queries`（`split_query` 拆分/单意图、q34/q35/q39 多意图 Top3 全期望、单意图与带口语铺垫的 q18 Top1 不被拆坏）。
+
+## 不做
+- 不改 BM25/vector 单路检索与安全拒答、语料、评测集、embedder；不调 RRF k 或加权系数；不引入外部模型/依赖；不改 Node/desktop；不处理其他欠债与已知边界项。
+
+## 验收
+- `tests/test_rag.py` 11 条全过；全量 Python `Ran 119 tests OK`；全量 Node `npm.cmd test` 209 pass / 0 fail；`npm.cmd run build` 退出 0；`npm.cmd run desktop:smoke` PASS 22；`npm.cmd run ops:check` `PASS 7 / SKIP 0`。
+- 离线评测（eval-v2 / kb-v2）：hybrid Recall@3 100.0%、Hit@1 95.1%、全期望命中率 100.0%（multi 类 8/8）、未覆盖拒答率 100.0%（20/20）、误拒率 0.0%、平均 1.90ms；BM25 95.1% / 90.2% / 70.0% / 100.0% / 4.9% / 1.50ms；vector 100.0% / 68.3% / 80.0% / 100.0% / 0.0% / 1.59ms；hybrid 失败案例 0；如实结论（较 BM25 +4.9% 未达 5pp 阈值需谨慎）不变。
+- 先红：新增测试先跑 `AttributeError: module 'rag' has no attribute 'split_query'`（errors=1），实现后 11 pass。
+- 变异：`split_query` 改为恒返回 `[text]` → `test_rag` 2 fail、`rag.py eval --check` 输出 `ok:false`（allExpectedRate 0.7 < 0.9，退出 1），恢复后 11 pass、门禁 ok、Python 119 OK、Node 209、smoke PASS 22、build 0。
+- 回归：`rag.py eval --check` 输出 `{"ok": true, "failures": []}`、退出 0；CI success。
+
+## 欠债
+- 多意图拆分仅按标点/连接词规则，隐含多意图或嵌套问句仍未覆盖；评测集为自建 61 条非真实客服分布；安全拒答为正则需持续补对抗样本；本地 embedder 非神经模型；原有：D36-1 观察项、D46-1 暂缓、D50-1 第二台机器、D104-1（真实模型草稿未联调）；已知边界：D47-1、D44-1 费用不对账、D50-2、D30-1、D38-1、多显示器。
+
 # AIspider｜T2 + M｜开发第105轮：评测集扩量（eval-v2）+ 分类指标与失败案例 + eval --check 回归门禁接入 CI
 
 ## 范围
