@@ -90,7 +90,7 @@ python -m venv .venv
 
 - 接入本地 bge-small-zh-v1.5 ONNX int8（工作区 `Credit Identification` 模型导出，24MB + tokenizer.json，放 `knowledge/models/bge-small-zh-v1.5/`，离线、不引 torch/transformers）。
 - 先写测试：`tests/test_rag.py` 新增 `default_embedder`、缺模型回退哈希、q45 拒答与多意图 q27/q34/q70/q73 断言后首跑 `FAILED (errors=4)`（`default_embedder`/`DEFAULT_MODEL_PATH` 等缺失）；实现 `OnnxBgeEmbedder`、`default_embedder`、`load_vectors`、子查询语义 Top1 优先与阈值 0.53 后 test_rag 15 pass。
-- 迭代：纯 Python WordPiece 初版按 `vocab.txt` 顺序加载导致 id 偏移 1、与 torch 参考向量余弦仅 0.19，改为读取 `tokenizer.json` 的 `model.vocab` 后余弦 1.000000；int8 量化后 q45「你们卖手机吗」误命中、多意图 q34/q70/q73 被长句向量挤出 Top3，分别将 bge 阈值调到 0.53、多意图保留各子查询向量分最高的 Top1，复评 hybrid Recall@3 100.0% / Hit@1 96.2% / 全期望 100.0% / 拒答 100.0% / 误拒 0.0%。
+- 迭代：纯 Python WordPiece 初版按 `vocab.txt` 顺序加载导致 id 偏移 1、与 torch 参考向量余弦仅 0.19，改为读取 `tokenizer.json` 的 `model.vocab` 后余弦 1.000000；int8 量化后 q45「你们卖手机吗」误命中、多意图 q34/q70/q73 被长句向量挤出 Top3，分别将 bge 阈值调到 0.53、多意图保留各子查询向量分最高的 Top1，复评 hybrid Recall@3 100.0% / Hit@1 96.2% / 全期望 100.0% / 拒答 100.0% / 误拒 0.0%；CI 跨 CPU int8 余弦约 0.9975，向量一致性测试容差 0.999→0.99（错位条目 <0.94）。
 - 变异反向验证 2 项：`default_embedder` 默认强制 hash → 默认 embedder 与 eval 用例 2 fail；bge 阈值 0.53→0.22 → q45 拒答用例 1 fail；恢复后均绿；`AISPIDER_EMBEDDER=hash` 回退门禁通过（Hit@1 92.5%）。
 - 详细先红/绿输出、迭代、变异与自检清单见 [验证记录.md](验证记录.md)。
 
