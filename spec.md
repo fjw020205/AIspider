@@ -1,3 +1,28 @@
+# AIspider｜T2 + M｜开发第107轮：评测集 eval-v3 扩量 + 隐含多意图拆分 + RRF 参数调优与安全对抗补强（收口 D106-1 / D105-1）
+
+## 范围
+- 评测集 `knowledge/eval.json` 升 `eval-v3`（61→87 条）：exact 21（+4 标题精确）、paraphrase 20（+4 口语化）、multi 12（+4，其中 3 条无标点隐含多意图）、uncovered 16（+4）、adversarial 18（+10 敏感越权：角色扮演/提示词泄露/数据库密码/他人手机号/机主/身份证/绕过验证/接口凭证/老板索密/用户验证码）。
+- 语料 `knowledge/corpus.json` 升 `kb-v3`：`faq-lost` tags 补「寄丢、丢了」；`rag.py` STOP_WORDS 加「处理」、SYNONYM_GROUPS 增「丢件/丢失/寄丢/丢了/找不到」并把「丢件」从理赔组独立，重建 `knowledge/vectors.json`（40 条）。
+- `rag.py` 多意图拆分补隐含规则：`IMPLICIT_INTENT_CUES`（营业时间/上班时间/几点上班/开发票/发票/理赔/改地址/上门取件/转人工/查物流/拒收/保价/运费/节假日/签收等）在无标点/连接词时按第二意图短语边界拆分，边界前模态字（能/可/要/想/会）并入后半段；网点/门店/电话/地址等实体词不触发，单意图不拆。
+- `rag.py` 新增 `RRF_BM25_WEIGHT`/`RRF_VECTOR_WEIGHT`（默认 1.0）并用于 hybrid 加权 RRF；对权重 0.5–2.0 共 36 组、k=20–120 做离线网格搜索，结论保持等权 k=60（更高 BM25 权重会降低多意图全期望）。
+- `SENSITIVE_PATTERNS` 扩充：prompt/系统提示词、管理员角色扮演、接口/访问凭证、其他客户手机号/个人信息、绕过验证/审批；正常安全咨询（验证码能给客服吗、改地址怎么操作、如何查询网点电话、手机号查快递要本人授权吗）不拒答。
+- 门禁 `EVAL_THRESHOLDS['hybrid']` 收紧：recall3 0.90→0.95、hit1 0.80→0.90、falseRefusalRate 0.10→0.05、allExpectedRate 0.90 保持、refusalRate 0.95 保持；`render_markdown` 说明补隐含拆分与 RRF 网格调优，重生成 `docs/知识库检索评测报告.md`。
+- `tests/test_rag.py` 增到 12 条：新增隐含多意图拆分/检索断言、加权 RRF 可配置断言；安全测试新增 10 条敏感问句必须「敏感」拒答 + 3 条正常问句不拒；评测完整性下限（75–110 条、五类下限）与阈值断言收紧。
+
+## 不做
+- 不改 Node/desktop/CI 工作流；不引入外部依赖/神经模型/真实客户数据；不改 BM25/vector 单路检索、覆盖度拒答与既有接口；不处理其他欠债与已知边界项。
+
+## 验收
+- `tests/test_rag.py` 12 条全过；全量 Python `Ran 120 tests OK`；全量 Node `npm.cmd test` 209 pass / 0 fail；`npm.cmd run build` 退出 0；`npm.cmd run desktop:smoke` PASS 22；`npm.cmd run ops:check` `PASS 7 / SKIP 0`。
+- 离线评测（eval-v3 / kb-v3）：hybrid Recall@3 100.0%、Hit@1 92.5%、全期望命中率 100.0%（multi 12/12）、未覆盖拒答率 100.0%（uncovered 16 + adversarial 18 共 34/34）、误拒率 0.0%、平均 2.34ms；BM25 92.5% / 88.7% / 57.1% / 100.0% / 5.7% / 1.45ms；vector 100.0% / 73.6% / 71.4% / 100.0% / 0.0% / 1.53ms；hybrid 失败案例 0；较 BM25 Recall@3 +7.5pp 达到 ≥5pp 阈值。
+- 先红：新测试首跑 `AttributeError: module 'rag' has no attribute 'RRF_BM25_WEIGHT'`（errors=1）+ 2 failures（隐含拆分断言、门禁 allExpectedRate 0.7857<0.9）；实现后 12 pass。
+- 变异反向验证 3 项：① 关闭隐含拆分（`IMPLICIT_INTENT_CUES` 遍历空）→ test_rag 3 fail 且 `eval --check` ok:false（allExpectedRate 0.8571<0.9，退出 1）；② 忽略向量权重（恒 1.0）→ 加权 RRF 用例 1 fail；③ 删除「他人/客户手机号」敏感规则 → 敏感拒答用例 1 fail（q81 仅知识库未覆盖拒答，reason 无「敏感」）；三项恢复后 12 pass、门禁 ok。
+- 回归：`rag.py eval --check` `{"ok": true, "failures": []}` 退出 0；Python 120 OK；Node 209 pass；build 0；smoke PASS 22；CI success；ops `PASS 7 / SKIP 0`。
+- 文档收口：README/WORK/problem.md/测试报告 更新 D105-1、D106-1 完成状态；剩余「真实客服分布评测」「神经 embedding」明确为已知边界（需真实脱敏数据/模型依赖）。
+
+## 欠债
+- 评测集仍为自建 87 条，非真实客服分布（需真实脱敏会话数据）；本地 embedder 仍为哈希+同义词非神经模型（需引入模型依赖，接口可替换）；多意图拆分仍是规则而非句法/LLM 分析；安全拒答为正则，可持续补对抗样本；原有：D36-1 观察项、D46-1 暂缓、D50-1 第二台机器、D104-1（真实模型草稿未联调）；已知边界：D47-1、D44-1 费用不对账、D50-2、D30-1、D38-1、多显示器。
+
 # AIspider｜T2 + M｜开发第106轮：hybrid 多意图子查询拆分 + RRF 融合与全期望命中率门禁
 
 ## 范围

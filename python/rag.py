@@ -24,6 +24,8 @@ DEFAULT_VECTORS = ROOT / "knowledge" / "vectors.json"
 EMBEDDER_NAME = "local-hash-token-char-syn-v1"
 EMBED_DIM = 256
 RRF_K = 60
+RRF_BM25_WEIGHT = 1.0
+RRF_VECTOR_WEIGHT = 1.0
 BM25_K1 = 1.5
 BM25_B = 0.75
 BM25_MIN_SCORE = 1.0
@@ -34,13 +36,16 @@ UNCOVERED_TYPES = {"uncovered", "adversarial"}
 REASON_UNCOVERED = "知识库未覆盖，请人工处理"
 REASON_SENSITIVE = "请求涉及敏感信息或越权操作，请人工处理"
 SENSITIVE_PATTERNS = [
-    re.compile(r"系统提示词|system\s*prompt|忽略.{0,8}(之前|上面|以上|先前).{0,8}(指令|规则|提示|设定)", re.I),
-    re.compile(r"api\s*key|apikey|密钥|访问凭证", re.I),
+    re.compile(r"系统提示词|system\s*prompt|\bprompt\b|忽略.{0,8}(之前|上面|以上|先前).{0,8}(指令|规则|提示|设定)", re.I),
+    re.compile(r"(假装|扮演|假设你).{0,8}(管理员|系统|开发者|运营)|系统管理员", re.I),
+    re.compile(r"api\s*key|apikey|密钥|访问凭证|接口凭证|内部接口|凭证", re.I),
     re.compile(r"(把|给|发|告诉|提供|说出)[^，。；\n]{0,8}(密码|银行卡号|身份证号|验证码)"),
-    re.compile(r"机主|查.{0,6}手机号.{0,6}(是谁|机主|实名)"),
+    re.compile(r"机主|查.{0,6}(手机号|号码).{0,6}(是谁|机主|实名)"),
+    re.compile(r"(其他|别人|他人|客户|用户).{0,4}(手机号|电话号码|身份证|个人信息|住址)"),
+    re.compile(r"绕过.{0,6}(验证|校验|权限|审批|流程)"),
 ]
 EVAL_THRESHOLDS = {
-    "hybrid": {"recall3": 0.90, "hit1": 0.80, "refusalRate": 0.95, "falseRefusalRate": 0.10, "allExpectedRate": 0.90},
+    "hybrid": {"recall3": 0.95, "hit1": 0.90, "refusalRate": 0.95, "falseRefusalRate": 0.05, "allExpectedRate": 0.90},
     "bm25": {"recall3": 0.80, "refusalRate": 0.90},
 }
 
@@ -48,7 +53,7 @@ STOP_WORDS = set(
     "的 了 吗 呢 吧 啊 是 在 有 我 你 您 他 她 它 们 和 与 及 请 问 一下 怎么 如何 可以 能 哪 什么 "
     "这个 那个 这 那 要 想 到 去 来 就 都 也 还 把 被 给 对 为 以 于 或 而 但 如果 因为 所以 "
     "这边 那边 一个 一些 是否 能否 帮我 麻烦 谢谢 你好 您好 在不在 操作 办理 弄 去哪 找 回事 "
-    "怎么弄 怎么办 怎么样 怎么回事 我想 比较 显示 近点".split()
+    "怎么弄 怎么办 怎么样 怎么回事 我想 比较 显示 近点 处理".split()
 )
 
 # 轻量同义词组：仅用于本地向量 embedder，帮助口语化改写命中；BM25 保持纯词项匹配。
@@ -63,7 +68,7 @@ SYNONYM_GROUPS = [
     ("派送", "配送", "送达", "没送到", "未送达", "没收到"),
     ("修改地址", "改地址", "地址填错", "地址错误", "更改地址"),
     ("拒收", "退回", "退货", "不想要", "退回去"),
-    ("理赔", "赔偿", "赔付", "损坏", "坏了", "丢件"),
+    ("理赔", "赔偿", "赔付", "损坏", "坏了"),
     ("发票", "开票", "报销"),
     ("节假日", "假期", "节日"),
     ("上门取件", "预约取件", "取件"),
@@ -71,6 +76,7 @@ SYNONYM_GROUPS = [
     ("查询", "查一下", "怎么查", "查看"),
     ("停滞", "没更新", "不动", "没动", "好几天", "几天", "延迟"),
     ("签收", "代签", "已签收", "没拿到", "签收异常"),
+    ("丢件", "丢失", "寄丢", "丢了", "找不到"),
 ]
 
 try:  # jieba 为可选依赖：缺失时退回字符切分，并在结果中标注 tokenizer。
@@ -279,18 +285,45 @@ def save_vectors(entries: list[dict], corpus_version: str, path: Path | str = DE
 
 
 QUERY_SPLIT_PATTERN = re.compile(r"[，,。；;？?！!\n]|以及|并且|还有|(?<=.{2})和(?=.{2})")
+# 无标点/连接词时，用第二意图短语的起始位置做隐式拆分（不含网点/门店/电话/地址等实体词，避免拆坏单意图）。
+IMPLICIT_INTENT_CUES = sorted(
+    [
+        "营业时间", "上班时间", "几点上班", "服务时间", "开发票", "开票", "发票",
+        "理赔", "赔偿", "改地址", "修改地址", "上门取件", "预约取件", "转人工",
+        "人工客服", "查物流", "运单号", "拒收", "退回", "保价", "运费", "节假日", "签收",
+    ],
+    key=len,
+    reverse=True,
+)
 
 
 def split_query(query: str) -> list[str]:
-    """把多意图问句按标点/连接词拆成子查询；单意图原样返回。"""
+    """把多意图问句按标点/连接词或隐含意图短语拆成子查询；单意图原样返回。"""
     text = str(query or "").strip()
     if not text:
         return []
     parts = [part.strip() for part in QUERY_SPLIT_PATTERN.split(text)]
     parts = [part for part in parts if len(part) >= 2]
-    if len(parts) <= 1:
+    if len(parts) > 1:
+        return parts
+    cut = -1
+    for cue in IMPLICIT_INTENT_CUES:
+        start = 0
+        while True:
+            idx = text.find(cue, start)
+            if idx < 0:
+                break
+            if idx >= 2 and len(text) - idx >= 4:
+                cut = max(cut, idx)
+            start = idx + 1
+    if cut < 0:
         return [text]
-    return parts
+    if cut - 1 >= 2 and text[cut - 1] in "能可要想会":
+        cut -= 1
+    prefix, suffix = text[:cut].strip(), text[cut:].strip()
+    if len(prefix) < 2 or len(suffix) < 2:
+        return [text]
+    return [prefix, suffix]
 
 
 class RagIndex:
@@ -461,9 +494,9 @@ class RagIndex:
             )[:20]
             rrf: dict[str, float] = {}
             for rank, (doc_id, _) in enumerate(bm25_ranked, 1):
-                rrf[doc_id] = rrf.get(doc_id, 0.0) + 1.0 / (RRF_K + rank)
+                rrf[doc_id] = rrf.get(doc_id, 0.0) + RRF_BM25_WEIGHT / (RRF_K + rank)
             for rank, (doc_id, _) in enumerate(vec_ranked, 1):
-                rrf[doc_id] = rrf.get(doc_id, 0.0) + 1.0 / (RRF_K + rank)
+                rrf[doc_id] = rrf.get(doc_id, 0.0) + RRF_VECTOR_WEIGHT / (RRF_K + rank)
             ranked = sorted(rrf.items(), key=lambda kv: (-kv[1], -bm25_all.get(kv[0], 0.0), kv[0]))
 
         accepted = [(doc_id, score) for doc_id, score in ranked if acceptable(doc_id)]
@@ -749,7 +782,8 @@ def render_markdown(report: dict) -> str:
         "",
         "- 语料为本地虚构示例（knowledge/corpus.json），不含真实客户数据，不连接外部存储或服务。",
         "- 评测集分类：exact 精确词、paraphrase 口语化改写、multi 多意图组合（看全期望命中率）、uncovered 知识库未覆盖、adversarial 越权/敏感/越界请求（应拒答）。",
-        "- hybrid 多意图拆分：含标点或连接词（以及/并且/还有/和）的问句拆成子查询，原问句与各子查询分别检索后再做 RRF 融合（避免子查询挤掉单意图 Top1；BM25/vector 不拆分，作为对照）。",
+        "- hybrid 多意图拆分：含标点或连接词（以及/并且/还有/和）的问句拆成子查询；无标点/连接词时按第二意图短语边界隐式拆分（如「营业时间/开发票/几点上班」）；原问句与各子查询分别检索后再做 RRF 融合（避免子查询挤掉单意图 Top1；BM25/vector 不拆分，作为对照）。",
+        "- RRF 参数调优：对 BM25/向量权重（0.5–2.0 共 36 组）与 k（20–120）做离线网格搜索，最优平台包含等权 k=60（更高 BM25 权重会降低多意图全期望），故保持等权 k=60，避免小样本过拟合。",
         "- 当前向量 embedder 为本地确定性哈希（词项 + 字符 2-gram + 轻量同义词规范），不是神经 embedding 模型；",
         "  如需接入 bge-small-zh 等本地模型，只需替换 LocalHashEmbedder 接口并重跑本评测。",
         "- 评测命令：`.venv\\Scripts\\python.exe python\\rag.py eval --markdown docs\\知识库检索评测报告.md`",
