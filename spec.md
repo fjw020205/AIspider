@@ -1,3 +1,23 @@
+# AIspider｜T2 + M｜开发第108轮：收口 D36-1（输入回读瞬态重试 + 观察项关闭）
+
+## 范围
+- `python/desktop.py` 输入回读由单次改为最多 3 次、间隔 150ms 的瞬态重读：首次回读少字/为空时自动重读，任一时刻与期望一致即通过；持续不一致仍在发送前停止并抛出原错误（`输入回读不一致，未发送（期望 X 字，回读 Y 字）`），不重发。
+- `tests/test_resume.py` 新增 `test_type_readback_transient_mismatch_recovers`：首次回读「人工客」（少 1 字）→ 第二次「人工客服」→ 通过；保留既有少字/为空持续不一致停止用例。
+- D36-1 观察项收口：自然转接过渡瞬态 `clipped` 已由开发103 真实只读注入验证（瞬态重试 `scans=2` 恢复、持续裁切 3 次停止），自然现场未撞上不再列为欠债；历史 15:11 回读不一致无完整现场日志、未复现，根因转为已知边界说明（现有守卫发送前停止且不重发，并新增瞬态重读）。
+- 文档同步：README（D36-1 行、已知边界、未验证项汇总、基线 Python 121/test_resume 58）、测试报告（Python 121、D36-1 收口）、WORK/spec/验证记录/problem/规格索引。
+
+## 不做
+- 不改 Node/desktop 发送流程与回读校验语义（除瞬态重读外）；不伪造真实转人工现场；不引入外部依赖；不处理其他欠债。
+
+## 验收
+- 先红：`test_type_readback_transient_mismatch_recovers` 首跑 `ValueError: 输入回读不一致，未发送（期望 4 字，回读 3 字）`（errors=1）；实现后 `tests.test_resume` 58 pass（全量 Python `Ran 121 tests OK`）。
+- 变异反向验证：把重读次数从 3 改为 1 → 新增用例 1 fail（同样报回读不一致）；恢复后全绿；持续不一致用例（少字/为空）仍停止且不发送。
+- 回归：Node `npm.cmd test` 209 pass / 0 fail；`npm.cmd run build` 退出 0；`npm.cmd run desktop:smoke` PASS 22；CI success；`npm.cmd run ops:check` `PASS 7 / SKIP 0`。
+- 文档：D36-1 在 README/WORK/problem.md/测试报告 标记完成，历史 15:11 事件根因列入已知边界。
+
+## 欠债
+- 历史 15:11 输入回读不一致事件根因无法回溯（无完整现场日志；列已知边界）；自然转接过渡瞬态 `clipped` 仅由开发103 真实只读注入覆盖（自然现场未出现，不再列欠债）；原有：D104-1 真实模型草稿未联调、D46-1 暂缓、D50-1 第二台机器；已知边界：真实客服分布评测、神经 embedding、D47-1、D44-1 费用不对账、D50-2、D30-1、D38-1、多显示器、D25。
+
 # AIspider｜T2 + M｜开发第107轮：评测集 eval-v3 扩量 + 隐含多意图拆分 + RRF 参数调优与安全对抗补强（收口 D106-1 / D105-1）
 
 ## 范围

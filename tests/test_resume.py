@@ -92,6 +92,21 @@ class Resume(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, re.escape(message)):
                 self.run_type(a, state, value_after)
 
+    def test_type_readback_transient_mismatch_recovers(self):
+        a, state = self.type_driver()
+        edit = a.controls.return_value[0][1]
+        reads = {'after_type': 0}
+
+        def read_value():
+            if not state['value']:
+                return ''
+            reads['after_type'] += 1
+            return '人工客' if reads['after_type'] == 1 else '人工客服'
+
+        edit.get_value.side_effect = read_value
+        item = self.run_type(a, state, None)
+        self.assertEqual(item['role'], 'Edit')
+
     def setUp(self):
         folder = TemporaryDirectory()
         self.addCleanup(folder.cleanup)
