@@ -258,7 +258,9 @@ class RagKnowledgeBase(unittest.TestCase):
         expected = rag.build_vectors(corpus['entries'], embedder)
         self.assertEqual(set(saved['entries']), set(expected))
         for entry_id, vector in expected.items():
-            self.assertEqual(saved['entries'][entry_id], vector, entry_id)
+            self.assertEqual(len(saved['entries'][entry_id]), embedder.dim, entry_id)
+            # int8 ONNX 在不同 CPU/onnxruntime 版本下末位略有差异，按余弦一致性校验而非逐元素相等。
+            self.assertGreaterEqual(rag.cosine(saved['entries'][entry_id], vector), 0.999, entry_id)
 
     def test_cli_retrieve_outputs_json(self):
         buffer = io.StringIO()
