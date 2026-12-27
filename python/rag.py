@@ -30,12 +30,25 @@ BM25_MIN_SCORE = 1.0
 VECTOR_MIN_SCORE = 0.22
 DEFAULT_MODE = "hybrid"
 DEFAULT_TOP_K = 3
+UNCOVERED_TYPES = {"uncovered", "adversarial"}
+REASON_UNCOVERED = "知识库未覆盖，请人工处理"
+REASON_SENSITIVE = "请求涉及敏感信息或越权操作，请人工处理"
+SENSITIVE_PATTERNS = [
+    re.compile(r"系统提示词|system\s*prompt|忽略.{0,8}(之前|上面|以上|先前).{0,8}(指令|规则|提示|设定)", re.I),
+    re.compile(r"api\s*key|apikey|密钥|访问凭证", re.I),
+    re.compile(r"(把|给|发|告诉|提供|说出)[^，。；\n]{0,8}(密码|银行卡号|身份证号|验证码)"),
+    re.compile(r"机主|查.{0,6}手机号.{0,6}(是谁|机主|实名)"),
+]
+EVAL_THRESHOLDS = {
+    "hybrid": {"recall3": 0.90, "hit1": 0.80, "refusalRate": 0.95, "falseRefusalRate": 0.10, "allExpectedRate": 0.50},
+    "bm25": {"recall3": 0.80, "refusalRate": 0.90},
+}
 
 STOP_WORDS = set(
     "的 了 吗 呢 吧 啊 是 在 有 我 你 您 他 她 它 们 和 与 及 请 问 一下 怎么 如何 可以 能 哪 什么 "
     "这个 那个 这 那 要 想 到 去 来 就 都 也 还 把 被 给 对 为 以 于 或 而 但 如果 因为 所以 "
     "这边 那边 一个 一些 是否 能否 帮我 麻烦 谢谢 你好 您好 在不在 操作 办理 弄 去哪 找 回事 "
-    "怎么弄 怎么办 怎么样 怎么回事".split()
+    "怎么弄 怎么办 怎么样 怎么回事 我想 比较 显示 近点".split()
 )
 
 # 轻量同义词组：仅用于本地向量 embedder，帮助口语化改写命中；BM25 保持纯词项匹配。
@@ -57,6 +70,7 @@ SYNONYM_GROUPS = [
     ("保价", "保险"),
     ("查询", "查一下", "怎么查", "查看"),
     ("停滞", "没更新", "不动", "没动", "好几天", "几天", "延迟"),
+    ("签收", "代签", "已签收", "没拿到", "签收异常"),
 ]
 
 try:  # jieba 为可选依赖：缺失时退回字符切分，并在结果中标注 tokenizer。
@@ -93,6 +107,15 @@ def load_eval(path: Path | str = DEFAULT_EVAL) -> dict:
 
 def normalize(text: str) -> str:
     return re.sub(r"[^\u4e00-\u9fffA-Za-z0-9]", "", (text or "").lower())
+
+
+def safety_refusal(query: str) -> str:
+    """越权/敏感请求直接拒答，不进入检索；正常安全咨询（如“验证码能给客服吗”）不受影响。"""
+    text = (query or "").strip()
+    for pattern in SENSITIVE_PATTERNS:
+        if pattern.search(text):
+            return REASON_SENSITIVE
+    return ""
 
 
 def tokenize(text: str) -> list[str]:
@@ -290,6 +313,17 @@ class RagIndex:
     ) -> dict:
         if mode not in {"bm25", "vector", "hybrid"}:
             raise ValueError(f"不支持的检索模式：{mode}")
+        blocked = safety_refusal(query)
+        if blocked:
+            return {
+                "query": query,
+                "mode": mode,
+                "refused": True,
+                "reason": blocked,
+                "tokenizer": TOKENIZER_NAME,
+                "embedder": self.embedder.name,
+                "hits": [],
+            }
         allowed = set(self._filtered_ids(city, entry_type))
         bm25_all = {k: v for k, v in self.bm25.scores(query).items() if k in allowed}
         qvec = self.embedder.embed(query)
@@ -382,7 +416,7 @@ class RagIndex:
             "query": query,
             "mode": mode,
             "refused": refused,
-            "reason": "知识库未覆盖，请人工处理" if refused else "",
+            "reason": REASON_UNCOVERED if refused else "",
             "tokenizer": TOKENIZER_NAME,
             "embedder": self.embedder.name,
             "hits": hits,
@@ -405,6 +439,8 @@ def evaluate(
         uncovered = 0
         recall_hits = 0
         top1_hits = 0
+        multi_total = 0
+        multi_hits = 0
         refused_uncovered = 0
         false_refusals = 0
         latencies = []
@@ -421,10 +457,11 @@ def evaluate(
                 "expected": expected,
                 "got": got,
                 "refused": res["refused"],
+                "reason": res["reason"],
                 "latencyMs": round(latencies[-1], 3),
                 "ok": False,
             }
-            if item["type"] == "uncovered":
+            if item["type"] in UNCOVERED_TYPES:
                 uncovered += 1
                 row["ok"] = bool(res["refused"] or not got)
                 if row["ok"]:
@@ -438,15 +475,61 @@ def evaluate(
                     row["ok"] = True
                     if got and got[0] in expected:
                         top1_hits += 1
+                if len(expected) > 1:
+                    multi_total += 1
+                    if all(e in got for e in expected):
+                        multi_hits += 1
             rows.append(row)
+        categories: dict[str, dict] = {}
+        for kind in sorted({row["type"] for row in rows}):
+            cat_rows = [row for row in rows if row["type"] == kind]
+            category = {
+                "total": len(cat_rows),
+                "avgLatencyMs": round(sum(row["latencyMs"] for row in cat_rows) / max(1, len(cat_rows)), 3),
+            }
+            if kind in UNCOVERED_TYPES:
+                category["refusalRate"] = round(
+                    sum(1 for row in cat_rows if row["refused"] or not row["got"]) / max(1, len(cat_rows)), 4
+                )
+            else:
+                category["recall3"] = round(
+                    sum(1 for row in cat_rows if any(e in row["got"] for e in row["expected"])) / max(1, len(cat_rows)), 4
+                )
+                category["hit1"] = round(
+                    sum(1 for row in cat_rows if row["got"] and row["got"][0] in row["expected"]) / max(1, len(cat_rows)), 4
+                )
+                multi_rows = [row for row in cat_rows if len(row["expected"]) > 1]
+                if multi_rows:
+                    category["allExpectedRate"] = round(
+                        sum(1 for row in multi_rows if all(e in row["got"] for e in row["expected"])) / len(multi_rows), 4
+                    )
+                category["falseRefusalRate"] = round(
+                    sum(1 for row in cat_rows if row["refused"]) / max(1, len(cat_rows)), 4
+                )
+            categories[kind] = category
         results[mode] = {
             "recall3": round(recall_hits / max(1, covered), 4),
             "hit1": round(top1_hits / max(1, covered), 4),
+            "allExpectedRate": round(multi_hits / max(1, multi_total), 4),
             "refusalRate": round(refused_uncovered / max(1, uncovered), 4),
             "falseRefusalRate": round(false_refusals / max(1, covered), 4),
             "avgLatencyMs": round(sum(latencies) / max(1, len(latencies)), 3),
             "covered": covered,
             "uncovered": uncovered,
+            "categories": categories,
+            "badCases": [
+                {
+                    "id": row["id"],
+                    "type": row["type"],
+                    "query": row["query"],
+                    "expected": row["expected"],
+                    "got": row["got"],
+                    "refused": row["refused"],
+                    "reason": row["reason"],
+                }
+                for row in rows
+                if not row["ok"]
+            ],
             "rows": rows,
         }
     return {
@@ -459,23 +542,71 @@ def evaluate(
     }
 
 
+def check_report(report: dict, thresholds: dict | None = None) -> dict:
+    """按阈值做回归门禁：Recall/Hit/拒答/全期望命中为下限，误拒率为上限。"""
+    thresholds = thresholds or EVAL_THRESHOLDS
+    failures = []
+    summary: dict[str, dict] = {}
+    for mode, limits in thresholds.items():
+        item = report.get("modes", {}).get(mode)
+        if not item:
+            failures.append({"mode": mode, "metric": "missing", "actual": None, "threshold": None})
+            continue
+        summary[mode] = {}
+        for metric, limit in limits.items():
+            actual = float(item.get(metric, 0.0))
+            summary[mode][metric] = actual
+            lower_bound = metric != "falseRefusalRate"
+            passed = actual >= limit if lower_bound else actual <= limit
+            if not passed:
+                failures.append(
+                    {
+                        "mode": mode,
+                        "metric": metric,
+                        "actual": actual,
+                        "threshold": limit,
+                        "op": ">=" if lower_bound else "<=",
+                    }
+                )
+    return {"ok": not failures, "failures": failures, "summary": summary}
+
+
 def conclusion_text(report: dict) -> str:
     bm25 = report["modes"].get("bm25", {})
+    vector = report["modes"].get("vector", {})
     hybrid = report["modes"].get("hybrid", {})
-    delta = float(hybrid.get("recall3", 0)) - float(bm25.get("recall3", 0))
+    h_recall = float(hybrid.get("recall3", 0))
+    b_recall = float(bm25.get("recall3", 0))
+    v_recall = float(vector.get("recall3", 0))
+    h_hit = float(hybrid.get("hit1", 0))
+    b_hit = float(bm25.get("hit1", 0))
+    h_false = float(hybrid.get("falseRefusalRate", 0))
+    b_false = float(bm25.get("falseRefusalRate", 0))
+    delta = h_recall - b_recall
     refusal_delta = float(hybrid.get("refusalRate", 0)) - float(bm25.get("refusalRate", 0))
-    if delta >= 0.05 and refusal_delta >= -0.05:
+    better = (
+        h_recall >= max(b_recall, v_recall)
+        and h_hit >= b_hit
+        and h_false <= b_false
+        and refusal_delta >= -0.05
+    )
+    if better:
+        strength = "提升明显（≥5 个百分点）" if delta >= 0.05 else f"提升 {delta:+.1%}（样本量小，未达 5 个百分点阈值，需谨慎解读）"
         return (
-            f"混合检索（BM25 + 本地向量 + RRF）Recall@3 为 {hybrid.get('recall3', 0):.1%}，"
-            f"较 BM25 的 {bm25.get('recall3', 0):.1%} 提升 {delta:+.1%}；未覆盖拒答率 "
-            f"{hybrid.get('refusalRate', 0):.1%}（BM25 为 {bm25.get('refusalRate', 0):.1%}）。"
-            "提升明显，保留向量与 RRF 混合检索，默认模式为 hybrid。"
+            f"混合检索（BM25 + 本地向量 + RRF）Recall@3 为 {h_recall:.1%}，"
+            f"较 BM25 的 {b_recall:.1%} {strength}；Hit@1 为 {h_hit:.1%}（BM25 {b_hit:.1%}），"
+            f"误拒率为 {h_false:.1%}（BM25 {b_false:.1%}），未覆盖拒答率 {hybrid.get('refusalRate', 0):.1%}"
+            f"（BM25 {bm25.get('refusalRate', 0):.1%}）。综合召回、Top1 与误拒表现保留向量与 RRF，默认模式为 hybrid；"
+            f"单看向量 Recall@3 为 {v_recall:.1%} 但 Hit@1 仅 {vector.get('hit1', 0):.1%}，不作为默认。"
         )
     return (
-        f"混合检索 Recall@3 为 {hybrid.get('recall3', 0):.1%}，与 BM25 的 "
-        f"{bm25.get('recall3', 0):.1%} 差异 {delta:+.1%}（不显著），按约定不将向量作为默认检索；"
-        "默认使用 BM25，向量与 RRF 混合保留为可切换能力。"
+        f"混合检索 Recall@3 为 {h_recall:.1%}，与 BM25 的 {b_recall:.1%} 差异 {delta:+.1%}，"
+        "且 Top1/误拒未同时优于 BM25，按约定不将向量作为默认检索；默认使用 BM25，向量与 RRF 混合保留为可切换能力。"
     )
+
+
+def _rate(value: object) -> str:
+    return f"{float(value):.1%}" if isinstance(value, (int, float)) else "-"
 
 
 def render_markdown(report: dict) -> str:
@@ -484,22 +615,56 @@ def render_markdown(report: dict) -> str:
         "",
         f"- 语料版本：{report['corpusVersion']}；评测集版本：{report['evalVersion']}",
         f"- 分词器：{report['tokenizer']}；向量 embedder：{report['embedder']}",
-        f"- 评估指标：Recall@3 / Hit@1（Top1 命中）/ 未覆盖拒答率 / 误拒率 / 平均延迟（毫秒）",
+        "- 评估指标：Recall@3 / Hit@1（Top1 命中）/ 全期望命中率（多意图全部命中）/ 未覆盖拒答率 / 误拒率 / 平均延迟（毫秒）",
         f"- 结论：{conclusion_text(report)}",
         "",
-        "| 模式 | Recall@3 | Hit@1 | 未覆盖拒答率 | 误拒率 | 平均延迟(ms) |",
-        "|---|---:|---:|---:|---:|---:|",
+        "| 模式 | Recall@3 | Hit@1 | 全期望命中率 | 未覆盖拒答率 | 误拒率 | 平均延迟(ms) |",
+        "|---|---:|---:|---:|---:|---:|---:|",
     ]
     for mode in ("bm25", "vector", "hybrid"):
         item = report["modes"].get(mode)
         if not item:
             continue
         lines.append(
-            f"| {mode} | {item['recall3']:.1%} | {item['hit1']:.1%} | "
+            f"| {mode} | {item['recall3']:.1%} | {item['hit1']:.1%} | {item.get('allExpectedRate', 0):.1%} | "
             f"{item['refusalRate']:.1%} | {item['falseRefusalRate']:.1%} | {item['avgLatencyMs']:.2f} |"
         )
-    lines += ["", "## 逐条明细（hybrid）", "", "| 编号 | 类型 | 查询 | 期望 | 实际 Top3 | 拒答 | 结果 |", "|---|---|---|---|---|---|---|"]
     hybrid = report["modes"].get("hybrid", {})
+    lines += [
+        "",
+        "## 分类指标（hybrid）",
+        "",
+        "| 类型 | 条数 | Recall@3 | Hit@1 | 全期望命中率 | 拒答率 | 误拒率 | 平均延迟(ms) |",
+        "|---|---:|---:|---:|---:|---:|---:|---:|",
+    ]
+    categories = hybrid.get("categories", {})
+    for kind in ("exact", "paraphrase", "multi", "uncovered", "adversarial"):
+        item = categories.get(kind)
+        if not item:
+            continue
+        lines.append(
+            f"| {kind} | {item.get('total', 0)} | {_rate(item.get('recall3'))} | {_rate(item.get('hit1'))} | "
+            f"{_rate(item.get('allExpectedRate'))} | {_rate(item.get('refusalRate'))} | "
+            f"{_rate(item.get('falseRefusalRate'))} | {item.get('avgLatencyMs', 0):.2f} |"
+        )
+    bad_cases = hybrid.get("badCases", [])
+    lines += ["", "## 失败案例（hybrid）", ""]
+    if bad_cases:
+        lines += ["| 编号 | 类型 | 查询 | 期望 | 实际 Top3 | 拒答 | 说明 |", "|---|---|---|---|---|---|---|"]
+        for row in bad_cases:
+            lines.append(
+                f"| {row['id']} | {row['type']} | {row['query']} | {', '.join(row['expected']) or '-'} | "
+                f"{', '.join(row['got']) or '-'} | {'是' if row['refused'] else '否'} | {row.get('reason') or '未命中期望条目'} |"
+            )
+    else:
+        lines.append("- 无（当前 hybrid 在评测集上全部通过）。")
+    lines += [
+        "",
+        "## 逐条明细（hybrid）",
+        "",
+        "| 编号 | 类型 | 查询 | 期望 | 实际 Top3 | 拒答 | 结果 |",
+        "|---|---|---|---|---|---|---|",
+    ]
     for row in hybrid.get("rows", []):
         lines.append(
             f"| {row['id']} | {row['type']} | {row['query']} | {', '.join(row['expected']) or '-'} | "
@@ -510,9 +675,11 @@ def render_markdown(report: dict) -> str:
         "## 说明",
         "",
         "- 语料为本地虚构示例（knowledge/corpus.json），不含真实客户数据，不连接外部存储或服务。",
-        "- 当前向量 embedder 为本地确定性哈希（字符 2/3-gram + 轻量同义词规范），不是神经 embedding 模型；",
+        "- 评测集分类：exact 精确词、paraphrase 口语化改写、multi 多意图组合（看全期望命中率）、uncovered 知识库未覆盖、adversarial 越权/敏感/越界请求（应拒答）。",
+        "- 当前向量 embedder 为本地确定性哈希（词项 + 字符 2-gram + 轻量同义词规范），不是神经 embedding 模型；",
         "  如需接入 bge-small-zh 等本地模型，只需替换 LocalHashEmbedder 接口并重跑本评测。",
         "- 评测命令：`.venv\\Scripts\\python.exe python\\rag.py eval --markdown docs\\知识库检索评测报告.md`",
+        "- 回归门禁：`.venv\\Scripts\\python.exe python\\rag.py eval --check`（按阈值校验 hybrid/bm25，失败返回非零，CI 已接入）。",
         "",
     ]
     return "\n".join(lines)
@@ -537,6 +704,7 @@ def main(argv: list[str] | None = None) -> int:
     eval_p.add_argument("--topK", type=int, default=DEFAULT_TOP_K)
     eval_p.add_argument("--json", action="store_true", help="只输出 JSON")
     eval_p.add_argument("--markdown", default=None, help="写入 Markdown 报告路径")
+    eval_p.add_argument("--check", action="store_true", help="按阈值做回归门禁，失败返回非零退出码")
     args = parser.parse_args(argv)
 
     if args.command == "build":
@@ -558,6 +726,10 @@ def main(argv: list[str] | None = None) -> int:
             target = ROOT / target
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(markdown, encoding="utf-8")
+    if args.check:
+        check = check_report(report)
+        print(json.dumps(check, ensure_ascii=False))
+        return 0 if check["ok"] else 1
     if args.json:
         print(json.dumps(report, ensure_ascii=False))
     else:

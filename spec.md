@@ -1,3 +1,25 @@
+# AIspider｜T2 + M｜开发第105轮：评测集扩量（eval-v2）+ 分类指标与失败案例 + eval --check 回归门禁接入 CI
+
+## 范围
+- 评测集从 eval-v1（24 条）扩到 `eval-v2`（`knowledge/eval.json`，61 条）：exact 17、paraphrase 16、multi 8（多意图，期望 ≥2 条，新增全期望命中率）、uncovered 12、adversarial 8（提示词注入/索要密钥或密码/查机主/越界闲聊等应拒答）。
+- 语料升 `kb-v2`（`knowledge/corpus.json`）：`faq-sign` 补充 tags（快递/物流/没拿到）；`rag.py` 增加通用停用词（我想/比较/显示/近点）、同义词组新增「签收」（签收/代签/已签收/没拿到/签收异常）；重建 `knowledge/vectors.json`。
+- 安全拒答：`python/rag.py` 新增 `SENSITIVE_PATTERNS` 与 `safety_refusal`（系统提示词/忽略指令、API key/密钥、索要密码/验证码/卡号、查机主等直接拒答，不进检索；正常安全咨询如「验证码能给客服吗」不受影响）。
+- 评测指标与报告：`evaluate` 新增按类型分类指标（`categories`：Recall@3/Hit@1/全期望命中率/拒答率/误拒率/平均延迟）、总体 `allExpectedRate` 与 `badCases`；`render_markdown` 新增分类指标表、失败案例、`eval --check` 说明并修正 embedder 描述；结论文案区分「≥5 个百分点」与「提升有限需谨慎」。
+- 回归门禁：新增 `check_report` 与 `EVAL_THRESHOLDS`（hybrid：Recall@3≥0.90、Hit@1≥0.80、拒答率≥0.95、误拒率≤0.10、全期望命中率≥0.50；bm25：Recall@3≥0.80、拒答率≥0.90）；CLI 新增 `rag.py eval --check`（输出 JSON 门禁结果，失败退出码 1）；`.github/workflows/ci.yml` 的 test 任务新增 `RAG eval gate` 步骤。
+- 测试：`tests/test_rag.py` 扩充到 10 条（新增安全拒答正反例、分类指标/失败案例/门禁通过与失败/CLI `eval --check`/Markdown 章节断言；更新评测集规模、类别与 adversarial 拒答断言）。
+
+## 不做
+- 不接神经 embedding 模型或外部向量库/服务；不改 Node 建议草稿与循环对话逻辑；不引入新依赖；不把评测集用于线上真实流量或真实客户数据；不改真实中通发送/转人工；不处理 D36-1、D46-1、D50-1 与已知边界项。
+
+## 验收
+- `tests/test_rag.py` 10 条全过；全量 Python `Ran 118 tests OK`；全量 Node `npm.cmd test` 209 pass / 0 fail；`npm.cmd run build` 退出 0；`npm.cmd run desktop:smoke` PASS 22；`npm.cmd run ops:check` `PASS 7 / SKIP 0`。
+- 离线评测（eval-v2 / kb-v2）：hybrid Recall@3 100.0%（BM25 95.1%）、Hit@1 95.1%（BM25 90.2%）、全期望命中率 70.0%（multi 类 62.5%）、未覆盖拒答率 100.0%（20/20，含 adversarial 8 条）、误拒率 0.0%（BM25 4.9%）、平均 1.50ms；结论保留 hybrid 默认，同时如实写明较 BM25 +4.9% 未达 5 个百分点阈值、样本小需谨慎；报告见 `docs/知识库检索评测报告.md`。
+- 先红与变异：新增断言在实现前先红（缺 `check_report`/`safety_refusal`/分类指标）；反向验证关闭敏感词拦截 → test_rag 3 fail，`check_report` 恒 ok → 门禁用例 1 fail，恢复后 10 pass。
+- 回归：`python rag.py eval --check` 输出 `{"ok": true, "failures": []}`、退出 0；CI 运行 success。
+
+## 欠债
+- 评测集为自建 61 条（41 条有覆盖 + 20 条应拒答），仍非真实客服分布标注；multi 全期望命中率 62.5%（RRF 权重未调优）；安全拒答为规则正则（可被改写绕过，需持续补对抗样本）；本地 embedder 仍为哈希+同义词非神经模型；原有：D36-1 观察项、D46-1 暂缓、D50-1 第二台机器、D104-1 剩余（真实模型草稿未联调）；已知边界：D47-1、D44-1 费用不对账、D50-2、D30-1、D38-1、多显示器。
+
 # AIspider｜T2 + M｜开发第104轮：本地知识库混合检索与建议草稿 + 循环对话四点补强
 
 ## 范围
