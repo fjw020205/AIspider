@@ -14,10 +14,10 @@
 - Python：`tests/test_rag.py` 8 条（语料/评测完整性、jieba 分词与概念、exact 查询三模式、paraphrase 与元数据过滤、uncovered 三模式全拒答、evaluate 指标/结论/markdown、向量文件与语料一致、CLI JSON）全过；全量 `Ran 116 tests OK`。
 - Node：`tests/suggest.test.ts` 8 条（模板草稿+引用、未覆盖拒答、模型 prompt 版本/规则/条目与引用校验、`[MANUAL]`/密钥/异常安全失败、空/超长拒、提示词文件、retrieveLocal 集成命中 branch-sh-01 与 uncovered 拒答、提示词路径存在）与 `tests/flow-endings.test.ts` 6 条（字段/结束信号识别、重复回复停止 unfinished、连续 3 次 pending 停止、结束语未验证 manual unfinished / 人工咨询后 done completed、物流状态 done completed + evidence、模型 `[DONE]` 但未验证 partial）全过；全量 `npm.cmd test` 209 pass / 0 fail。
 - 评测：hybrid Recall@3 100.0%（BM25 87.5%，+12.5%）、Hit@1 87.5%（BM25 75.0%）、未覆盖拒答率 100.0%、误拒率 0.0%、平均延迟 1.64ms；结论保留向量与 RRF，默认 hybrid。
-- 回归：`npm.cmd run build` 退出 0；`npm.cmd run desktop:smoke` 新增 `PASS knowledge suggest draft`（模板草稿命中 branch-sh-01、标注不自动发送、未覆盖拒答）；本轮实测 16 PASS 后在外部焦点步骤因桌面锁屏（LogonUI）阻塞，解锁后需复跑至 PASS 22；`npm.cmd run ops:check` `PASS 7 / SKIP 0`；GitHub CI success。
+- 回归：`npm.cmd run build` 退出 0；`npm.cmd run desktop:smoke` PASS 22（含新增 `PASS knowledge suggest draft`：模板草稿命中 branch-sh-01、标注不自动发送、未覆盖拒答；锁屏解除后已复跑完整通过）；`npm.cmd run ops:check` `PASS 7 / SKIP 0`；GitHub CI success。
 
 ## 欠债
-- 当前本地 embedder 为确定性哈希+同义词（非神经语义模型），换词/新业务需补同义词与语料；评测集为自建 24 条小规模，非真实标注；工作台模型生成建议草稿依赖本机 DeepSeek/Dify 密钥，本轮仅验证无密钥模板草稿与单元测试注入模型；smoke 外部焦点因锁屏未在本轮完整跑完（需解锁后复跑）；原有剩余：D36-1 观察项、D46-1 暂缓、D50-1 第二台机器；已知边界：D47-1、D44-1 费用不对账、D50-2、D30-1、D38-1、多显示器；D25/D26-1 已归档收口。
+- 当前本地 embedder 为确定性哈希+同义词（非神经语义模型），换词/新业务需补同义词与语料；评测集为自建 24 条小规模，非真实标注；工作台模型生成建议草稿依赖本机 DeepSeek/Dify 密钥，本轮仅验证无密钥模板草稿与单元测试注入模型；smoke 锁屏解除后已复跑 PASS 22；原有剩余：D36-1 观察项、D46-1 暂缓、D50-1 第二台机器；已知边界：D47-1、D44-1 费用不对账、D50-2、D30-1、D38-1、多显示器；D25/D26-1 已归档收口。
 
 # AIspider｜T2 + M｜开发第103轮：D33-1 余项真实只读复验（无代码/测试改动）
 
