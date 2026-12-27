@@ -13,7 +13,7 @@
 - `STATUS {"Dify":true,"DeepSeek":true}`；`UI_SUGGEST {"ok":true,"status":true,"model":true,"draft":true,"local":false}`（真实模型生成、含 `branch-sh-01` 引用、非本地模板）。
 - 模型调用日志两次 DeepSeek workflow 均 `status: ok`：第一次 724ms / 419 tokens（400 in / 19 out）/ 估算成本 0.000838；第二次 567ms / 429 tokens（400 in / 29 out）/ 估算成本 0.000858；输出均含网点电话且无密钥/敏感信息。
 - 模拟复验：`SIM normal {"status":"目标完成","rows":4}`；`SIM manual {"status":"人工接管 · 工作流要求人工核对","rows":4}`；`node --test tests/flow-endings.test.ts tests/loop.test.ts` 全部通过；全量 Node 209 / Python 121 / build 0 / smoke PASS 22（无代码改动，回归沿用开发108）。
-- CI success；`npm.cmd run ops:check` `PASS 7 / SKIP 0`；工作区干净。
+- CI 运行 52127305038 success；`npm.cmd run ops:check` `PASS 7 / SKIP 0`；工作区干净。
 
 ## 欠债
 - D104-1 仅剩真实中通人工客服会话复验（计划明天，需客服在线并允许发送少量测试消息）；原有：D46-1 物理断网暂缓、D50-1 第二台机器；已知边界：真实客服分布评测、神经 embedding、历史 15:11 根因、D47-1、D44-1 费用不对账、D50-2、D30-1、D38-1、多显示器、D25。
