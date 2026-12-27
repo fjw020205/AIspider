@@ -1,3 +1,23 @@
+# AIspider｜T2 + M｜开发第109轮：D104-1 真实模型建议草稿联调 + 循环结束点模拟复验
+
+## 范围
+- 真实模型建议草稿联调（用户明确授权使用 `.local-keys` 已存密钥，不打印/不导出密钥）：通过生产工作台 `desktop/main.ts` 正常启动读取已存密钥，验证 `window.desk.status()` 显示 Dify/DeepSeek 已配置；通过界面输入「上海张江网点电话」点击「生成建议草稿」，确认展示「已生成建议草稿（未发送）」「模型生成」、引用 `branch-sh-01`、风险提醒「建议草稿仅供参考，不会自动发送」、非本地模板；核对本机模型调用日志 `%LOCALAPPDATA%\AIspider\zhongtong\model-calls.jsonl` 有 DeepSeek workflow ok 记录（tokens/耗时/成本）。
+- 循环结束点模拟复验（用户要求先模拟、明天做真实中通会话）：通过生产工作台离线模拟 `window.desk.simulate('zhongtong', scenario)` + `step()` 跑 `normal` 与 `manual` 场景，核对最终状态与对话行数；并运行 `tests/flow-endings.test.ts` / `tests/loop.test.ts` 覆盖显式结束语、重复/排队停滞、结束信号与目标字段验证、partial/completed outcome。
+- D104-1 状态更新：工作台真实模型建议草稿联调与循环结束点模拟复验完成；仅剩真实中通人工客服会话复验（明天做），D104-1 保持部分完成不关闭。
+- 文档同步：README（D104-1 行、未验证项汇总、基线说明）、测试报告、WORK、spec、验证记录、problem.md、docs/规格索引.md。
+
+## 不做
+- 不向真实中通客服发送任何消息；不打印、复制或写入任何密钥；不改业务代码；不处理其他欠债与已知边界。
+
+## 验收
+- `STATUS {"Dify":true,"DeepSeek":true}`；`UI_SUGGEST {"ok":true,"status":true,"model":true,"draft":true,"local":false}`（真实模型生成、含 `branch-sh-01` 引用、非本地模板）。
+- 模型调用日志两次 DeepSeek workflow 均 `status: ok`：第一次 724ms / 419 tokens（400 in / 19 out）/ 估算成本 0.000838；第二次 567ms / 429 tokens（400 in / 29 out）/ 估算成本 0.000858；输出均含网点电话且无密钥/敏感信息。
+- 模拟复验：`SIM normal {"status":"目标完成","rows":4}`；`SIM manual {"status":"人工接管 · 工作流要求人工核对","rows":4}`；`node --test tests/flow-endings.test.ts tests/loop.test.ts` 全部通过；全量 Node 209 / Python 121 / build 0 / smoke PASS 22（无代码改动，回归沿用开发108）。
+- CI success；`npm.cmd run ops:check` `PASS 7 / SKIP 0`；工作区干净。
+
+## 欠债
+- D104-1 仅剩真实中通人工客服会话复验（计划明天，需客服在线并允许发送少量测试消息）；原有：D46-1 物理断网暂缓、D50-1 第二台机器；已知边界：真实客服分布评测、神经 embedding、历史 15:11 根因、D47-1、D44-1 费用不对账、D50-2、D30-1、D38-1、多显示器、D25。
+
 # AIspider｜T2 + M｜开发第108轮：收口 D36-1（输入回读瞬态重试 + 观察项关闭）
 
 ## 范围

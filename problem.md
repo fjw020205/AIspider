@@ -1,5 +1,8 @@
  # AIspider 问题记录
 
+2026-12-27｜开发109（D104-1 真实模型建议草稿联调 + 循环结束点模拟复验）｜现象：D104-1 中「工作台真实模型建议草稿未联调（依赖密钥）」与「循环结束点未做真实中通会话复验」长期挂账；真实模型路径只有单测注入。原因：密钥由 Electron safeStorage 加密，之前未获授权做真实调用；真实中通会话需客服在线且允许发送测试消息。处理：经用户明确授权使用 `.local-keys` 已存密钥（不打印/不导出），用生产工作台正常启动路径验证：`window.desk.status()` Dify/DeepSeek 均为 true；界面点击「生成建议草稿」返回真实模型草稿（引用 branch-sh-01、含「仅供参考，不自动发送」提醒、非本地模板）；模型日志两次 DeepSeek workflow ok（724ms/419 tokens/0.000838、567ms/429 tokens/0.000858）；循环结束点先做模拟：生产工作台离线模拟 normal → 目标完成 4 行、manual → 人工接管 4 行，`tests/flow-endings.test.ts`/`tests/loop.test.ts` 全过。验证：`STATUS {"Dify":true,"DeepSeek":true}`、`UI_SUGGEST ok`、`SIM normal/manual` 结果、模型日志；无代码改动，回归沿用 Python 121 / Node 209 / build 0 / smoke PASS 22。预防（规则化去向：规则/未验证项管理）：D104-1 仅剩真实中通会话复验（计划明天，需客服在线并允许发送少量测试消息），不提前标完成；密钥不落盘不打印；后续真实模型调用必须核对模型日志与输出校验。
+- 编号：D109-1；状态：已完成；D104-1 保持部分完成（真实模型联调+模拟复验完成，真实中通会话待明天）
+
 2026-12-27｜开发108（收口 D36-1：输入回读瞬态重试）｜现象：`type` 输入后仅单次读取输入框值，若 UIA 回读短暂滞后（少字/为空）会直接抛「输入回读不一致，未发送」并停止流程；D36-1 因自然转接瞬态与历史 15:11 回读事件长期挂观察。原因：回读缺少瞬态重读；历史 15:11 事件无完整现场日志无法回溯。处理：`python/desktop.py` 输入回读改为最多 3 次、间隔 150ms 的瞬态重读，任一时刻与期望一致即通过，持续不一致仍在发送前停止并保留原错误文案、不重发；`tests/test_resume.py` 新增 `test_type_readback_transient_mismatch_recovers` 并保留少字/为空持续不一致用例；D36-1 收口（自然转接 `clipped` 已由开发103 真实只读注入验证，自然现场未撞上不再列欠债；历史 15:11 根因列已知边界）。验证：先红新增用例报 `ValueError: 输入回读不一致，未发送（期望 4 字，回读 3 字）`（errors=1）→ test_resume 58 pass、Python 121 OK；变异把重读次数改回 1 → 新增用例 fail，恢复后绿；Node 209、build 0、smoke PASS 22。预防（规则化去向：测试用例）：`test_type_readback_transient_mismatch_recovers` 锁定瞬态回读恢复，`test_type_readback_mismatch_stops` 锁定持续不一致停止且不发送；后续改 `desktop.py` 输入/回读必须跑 test_resume。
 - 编号：D108-1；状态：已完成；D36-1 关闭（历史 15:11 事件根因列已知边界）
 
