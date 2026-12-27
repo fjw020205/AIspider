@@ -141,7 +141,7 @@ export async function workflowModel(prompt:string,service:'Dify'|'DeepSeek',prov
   }
 }
 
-function failureReason(e:unknown){
+export function failureReason(e:unknown){
   if(e instanceof Error && e.name==='TimeoutError') return '超时'
   if(e instanceof SyntaxError) return '响应非 JSON'
   if(e instanceof TypeError) return '网络连接失败'

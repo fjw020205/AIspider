@@ -73,7 +73,7 @@ function usageCount(value:unknown){
 
 export function writeModelLog(entry:{
   service:string
-  operation:'check'|'reply'|'transfer'|'workflow'
+  operation:'check'|'reply'|'transfer'|'workflow'|'vision'
   appType?:string
   endpoint:string
   input:string

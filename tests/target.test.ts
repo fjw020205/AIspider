@@ -1,7 +1,11 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import {mkdtempSync,rmSync} from 'node:fs'
+import {tmpdir} from 'node:os'
+import {join} from 'node:path'
 import {load,readText} from '../src/targets.ts'
 import {conversation} from '../src/dify.ts'
+import {readModelCalls,setModelLog} from '../src/modelLog.ts'
 import {run,runFlowTarget,alignHistory,sameHistory,sentBaseline,agentReply,checkLayout,readChecked,messages} from '../src/targets/zhongtong.ts'
 test('启动从官网进入客服，只点击一次，已有客服时直接复用',async()=>{
   for(const existing of [true,false]){
@@ -595,6 +599,147 @@ test('D33-1 自适应视觉：按自适应区域裁图、映射坐标并附加�
     if(env.base===undefined) delete process.env.VISION_BASE_URL; else process.env.VISION_BASE_URL=env.base
     if(env.key===undefined) delete process.env.VISION_API_KEY; else process.env.VISION_API_KEY=env.key
   }
+})
+function visionEnv(){
+  const env={base:process.env.VISION_BASE_URL,key:process.env.VISION_API_KEY,model:process.env.VISION_MODEL}
+  return ()=>{
+    if(env.base===undefined) delete process.env.VISION_BASE_URL; else process.env.VISION_BASE_URL=env.base
+    if(env.key===undefined) delete process.env.VISION_API_KEY; else process.env.VISION_API_KEY=env.key
+    if(env.model===undefined) delete process.env.VISION_MODEL; else process.env.VISION_MODEL=env.model
+  }
+}
+function visionDriver(calls:any[]=[]){
+  return {async call(action:string,args?:any){
+    calls.push([action,args])
+    if(action==='scan') return []
+    if(action==='layout') return {column:[.3,.93],history:[.3,.1,.93,.75],actions:[.28,.73,.95,.96]}
+    if(action==='ocr') return []
+    if(action==='crop') return 'png'
+    throw Error('未预期动作：'+action)
+  }}
+}
+test('D47-1 远程视觉默认 deepseek-flash、关闭思考并解析围栏 items 对象',async()=>{
+  const restore=visionEnv(),originalFetch=globalThis.fetch
+  let body:any
+  process.env.VISION_BASE_URL='http://localhost:9'
+  process.env.VISION_API_KEY='test-key'
+  delete process.env.VISION_MODEL
+  globalThis.fetch=(async(_url:any,init:any)=>{
+    body=JSON.parse(init.body)
+    return {ok:true,json:async()=>({choices:[{message:{content:'```json\n{"items":[{"text":"视觉消息","x":0.2,"y":0.5}]}\n```'}}]})}
+  }) as any
+  try{
+    const rows=await readText(visionDriver(),[.2,.22,.97,.74],true,false,{adaptive:true})
+    assert.equal(body.model,'deepseek-flash')
+    assert.equal(body.stream,false)
+    assert.deepEqual(body.thinking,{type:'disabled'})
+    assert.equal(body.messages[0].content[1].image_url.url,'data:image/png;base64,png')
+    assert.equal(rows.length,1)
+    assert.equal(rows[0].text,'视觉消息')
+    assert.ok(Math.abs(rows[0].x-.426)<1e-9)
+    assert.ok(Math.abs(rows[0].y-.425)<1e-9)
+    assert.equal(rows[0].col,.2)
+  } finally {globalThis.fetch=originalFetch; restore()}
+})
+test('D47-1 远程视觉兼容数组、单对象与 VISION_MODEL 覆盖',async()=>{
+  const restore=visionEnv(),originalFetch=globalThis.fetch
+  const variants=[
+    {content:'```json\n[{"text":"数组","x":0,"y":1}]\n```',text:'数组'},
+    {content:'{"items":[{"text":"对象数组","x":0.5,"y":0.5}]}',text:'对象数组'},
+    {content:'```\n{"text":"单对象","x":0.1,"y":0.2}\n```',text:'单对象'}
+  ]
+  try{
+    process.env.VISION_BASE_URL='http://localhost:9'
+    process.env.VISION_API_KEY='test-key'
+    process.env.VISION_MODEL='custom-vision'
+    for(const variant of variants){
+      let body:any
+      globalThis.fetch=(async(_url:any,init:any)=>{
+        body=JSON.parse(init.body)
+        return {ok:true,json:async()=>({choices:[{message:{content:variant.content}}]})}
+      }) as any
+      const rows=await readText(visionDriver(),[.2,.22,.97,.74],true,false,{adaptive:true})
+      assert.equal(body.model,'custom-vision')
+      assert.equal(body.thinking,undefined)
+      assert.equal(rows.length,1)
+      assert.equal(rows[0].text,variant.text)
+    }
+  } finally {globalThis.fetch=originalFetch; restore()}
+})
+test('D47-1 远程视觉异常响应统一报视觉结果无效',async()=>{
+  const restore=visionEnv(),originalFetch=globalThis.fetch
+  try{
+    process.env.VISION_BASE_URL='http://localhost:9'
+    process.env.VISION_API_KEY='test-key'
+    delete process.env.VISION_MODEL
+    const responses=[
+      {choices:[{message:{content:'not json'}}]},
+      {choices:[{message:{content:JSON.stringify({items:Array.from({length:101},()=>({text:'x',x:0,y:0}))})}}]},
+      {choices:[{message:{content:JSON.stringify([{text:'x',x:2,y:.5}])}}]},
+      {choices:[{message:{content:JSON.stringify([{text:123,x:.5,y:.5}])}}]},
+      {}
+    ]
+    for(const data of responses){
+      globalThis.fetch=(async()=>({ok:true,json:async()=>data})) as any
+      await assert.rejects(()=>readText(visionDriver(),[.2,.22,.97,.74],true,false,{adaptive:true}),/视觉结果无效/)
+    }
+  } finally {globalThis.fetch=originalFetch; restore()}
+})
+test('D47-1 远程视觉仅在显式开启且无文字时调用',async()=>{
+  const restore=visionEnv(),originalFetch=globalThis.fetch
+  let calls=0
+  globalThis.fetch=(async()=>{calls++;throw Error('不应调用远程视觉')}) as any
+  try{
+    process.env.VISION_BASE_URL='http://localhost:9'
+    process.env.VISION_API_KEY='test-key'
+    const withText={async call(action:string){
+      if(action==='scan') return [{role:'Text',text:'已有文字',x:.5,y:.5}]
+      throw Error('未预期动作：'+action)
+    }}
+    const rows=await readText(withText,[.2,.22,.97,.74],true,false,{adaptive:true})
+    assert.equal(rows[0].text,'已有文字')
+    const empty={async call(action:string){
+      if(action==='scan') return []
+      if(action==='layout') return {column:[.3,.93],history:[.3,.1,.93,.75],actions:[.28,.73,.95,.96]}
+      if(action==='ocr') return []
+      throw Error('未预期动作：'+action)
+    }}
+    assert.deepEqual(await readText(empty,[.2,.22,.97,.74],false,false,{adaptive:true}),[])
+    assert.equal(calls,0)
+  } finally {globalThis.fetch=originalFetch; restore()}
+})
+test('D47-1 远程视觉调用写入模型记录且不记录图片',async t=>{
+  const root=mkdtempSync(join(tmpdir(),'aispider-vision-'))
+  const target=join(root,'calls.jsonl')
+  const restore=visionEnv(),originalFetch=globalThis.fetch
+  t.after(()=>{setModelLog(undefined);globalThis.fetch=originalFetch;restore();rmSync(root,{recursive:true,force:true})})
+  setModelLog(target)
+  process.env.VISION_BASE_URL='http://localhost:9'
+  process.env.VISION_API_KEY='test-key'
+  delete process.env.VISION_MODEL
+  let content='{"items":[{"text":"日志消息","x":0.2,"y":0.5}]}'
+  globalThis.fetch=(async()=>({ok:true,json:async()=>({
+    choices:[{message:{content}}],
+    usage:{total_tokens:274,prompt_tokens:249,completion_tokens:25,prompt_cache_hit_tokens:0,completion_tokens_details:{reasoning_tokens:0}}
+  })})) as any
+  await readText(visionDriver(),[.2,.22,.97,.74],true,false,{adaptive:true})
+  let monitor=readModelCalls()
+  assert.equal(monitor.rows.length,1)
+  const ok=monitor.rows[0]
+  assert.equal(ok.service,'DeepSeek')
+  assert.equal(ok.operation,'vision')
+  assert.equal(ok.status,'ok')
+  assert.equal(ok.tokens,274)
+  assert.equal(ok.inputTokens,249)
+  assert.equal(ok.outputTokens,25)
+  assert.match(ok.input,/图片不记录/)
+  assert.ok(!ok.input.includes('png'))
+  assert.match(ok.output??'',/日志消息/)
+  content='not json'
+  await assert.rejects(()=>readText(visionDriver(),[.2,.22,.97,.74],true,false,{adaptive:true}),/视觉结果无效/)
+  monitor=readModelCalls()
+  assert.equal(monitor.rows[0].status,'error')
+  assert.match(monitor.rows[0].error??'',/视觉结果无效/)
 })
 test('D33-1 列坐标阈值：气泡方向与冲突按列内坐标统一（≤.45 客服、≥.55 我方）',()=>{
   const rows=messages([

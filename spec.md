@@ -1,3 +1,24 @@
+# AIspider｜T2 + M｜开发第112轮：D47-1 远程视觉真实联调与健壮解析（DeepSeek V4.1-Flash / deepseek-flash）
+
+## 范围
+- 修复远程视觉模型 ID：`VISION_MODEL` 可配置，默认 `deepseek-flash`（工作台界面称 DeepSeek V4.1-Flash；`v4.1-flash` 非 DeepSeek 可用模型 ID）；仅在显式 `--vision` 且控件与本地 OCR 均无文字时发送聊天区域截图，默认关闭与隐私提示不变。
+- 兼容真实多模态响应：解析模型返回的 JSON 对象 `{"items":[...]}`、数组、单对象以及 markdown 代码块包裹形式；保留最多 100 项、`text` 字符串、坐标 `x/y` 在 0 到 1 的校验，异常统一报 `视觉结果无效`。
+- 请求增加 `stream:false`；DeepSeek 模型附带 `thinking:{type:'disabled'}`，避免思考内容占用输出或导致空返回。
+- 远程视觉调用写入本机模型调用记录：服务/操作 `vision`、接口地址、固定输入说明（不记录截图 base64）、输出、耗时、token、成功或失败原因；图片本身不落日志。
+- 使用用户已提供的 DeepSeek 密钥（不打印、不写入仓库或文档）对真实 `deepseek-flash` 多模态接口做联调：经 `readText(..., vision=true, adaptive=true)` 返回识别项并完成自适应坐标映射；同步更新测试、README、WORK、problem.md、测试报告、验证记录、规格索引，关闭 D47-1 已知边界。
+
+## 不做
+- 不改自动发送与流程模式对 Vision 的拒绝策略（仍要求人工核对，流程模式仍拒绝视觉识别结果）；不改 UIA/OCR/布局守卫/校准逻辑；不改工作台 UI 与 `.local-keys` 密钥存储；不向真实中通客服发送消息；不处理其他欠债与已知边界。
+
+## 验收
+- 先红测试：新增默认模型/请求体、真实围栏对象解析、数组/单对象解析、异常响应拒绝、视觉调用记录用例在实现前失败，实现后全过。
+- `VISION_MODEL` 未设置时请求 `deepseek-flash`，带 `stream:false` 与 `thinking:{type:'disabled'}`；设置时使用覆盖值且不对非 DeepSeek 模型附加思考参数；未显式 `vision=true` 或已有控件文字时不调用远程视觉。
+- 真实联调：使用已提供 DeepSeek 密钥调用真实接口成功返回 `客服消息 12345`（或同等合成测试图文字），坐标映射在聊天区域内，模型调用记录为 `DeepSeek / vision / ok` 且含 token，不包含密钥或图片 base64。
+- 变异反向验证（模型回退为 `v4.1-flash`、关闭 JSON 围栏/提取兼容解析、关闭成功调用记录，对应用例必须变红）；全量 Node / Python / build / desktop:smoke / eval --check / ops:check 通过；CI success；工作区干净。
+
+## 欠债
+- 远程视觉仍仅用于显式 `--vision` 只读/人工核对路径，不自动回复；真实截图的模型识别准确率与坐标误差需按实际页面人工核对；原有 D104-1 真实中通人工客服会话复验、D46-1 剩余、D50-1 第二台机器；已知边界：真实客服分布评测、历史 15:11 根因、D44-1 费用不对账、D50-2 安装包/签名/自动更新、D30-1 跨用户/机器、D38-1 强杀窗口/进行中不恢复/缓存不加密、多显示器、D25；D47-1 本轮关闭。
+
 # AIspider｜T2 + M｜开发第111轮：接入本地 bge-small-zh-v1.5 ONNX 神经 embedding（已知边界升级）
 
 ## 范围
