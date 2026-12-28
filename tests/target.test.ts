@@ -545,6 +545,20 @@ test('发送回读：旧可见行整段滚出且无重叠时按新基线确认',
   const overlap=[{side:'self' as const,text:'你好'}]
   assert.equal(sentBaseline(overlap,[{side:'agent' as const,text:'页面已变化'},{side:'self' as const,text:'你好'}],'你好'),null)
 })
+test('发送回读：发送期间插入人工问候时仍确认我方新消息',()=>{
+  const current=[
+    {side:'self' as const,text:'人工客服'},
+    {side:'agent' as const,text:'正在为您转接人工客服，耐心等待哟'}
+  ]
+  const items=[
+    ...current,
+    {side:'agent' as const,text:'Hi，风里雨里，终于等到您，我是人工很高兴为您效劳'},
+    {side:'unknown' as const,text:'12月28日 14:23'},
+    {side:'self' as const,text:'你好，我想查询网点的联系电话'}
+  ]
+  assert.deepEqual(sentBaseline(current,items,'你好，我想查询网点的联系电话'),items)
+  assert.equal(sentBaseline(current,[...current,{side:'self' as const,text:'重复消息'},{side:'self' as const,text:'你好，我想查询网点的联系电话'}],'你好，我想查询网点的联系电话'),null)
+})
 test('D33-1 自适应 OCR：扫描无文本时按 layout 历史区域识别并保留列坐标',async()=>{
   const calls:any[]=[]
   const driver={async call(action:string,args?:any){

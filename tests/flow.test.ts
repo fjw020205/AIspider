@@ -36,21 +36,42 @@ test('规则分流：网点咨询命中模板，直接回复且不调用模型',
   assert.match(result.reason, /网点查询入口/)
 })
 
-test('转人工未确认：机器人回复仍重复请求，最多 3 次后停止并记录', async () => {
+test('转人工未确认：机器人回复仍重复请求，最多 4 次后停止并记录', async () => {
   const logs: string[] = []
-  const {port} = scripted([BOT, BOT, BOT])
+  const {port} = scripted([BOT, BOT, BOT, BOT])
   const result = await runFlow(port, {
     goal: '转人工',
     model: async () => { throw Error('规则命中时不应调用模型') },
     log: line => logs.push(line)
   })
   assert.equal(result.modelCalls, 0)
-  assert.deepEqual(result.sent, ['人工客服', '人工客服', '人工客服'])
-  assert.equal(result.transferAttempts, 3)
+  assert.deepEqual(result.sent, ['人工客服', '人工客服', '人工客服', '人工客服'])
+  assert.equal(result.transferAttempts, 4)
   assert.equal(result.transferConfirmed, false)
   assert.equal(result.status, 'manual')
   assert.match(result.reason, /未确认转接人工/)
+  assert.match(result.reason, /已请求 4 次/)
   assert.ok(logs.some(line => /未确认转接人工/.test(line)))
+})
+
+test('新会话机器人引导消耗 3 次后第 4 次请求触发转接并完成咨询', async () => {
+  const MENU = '亲亲，为了更好的为您解答，您可以先选择想要咨询的业务哦~'
+  const GREET = '您好，有什么可以为您效劳的呢？'
+  const PENDING = '正在为您转接人工客服，耐心等待哟'
+  const HUMAN = '会话被客服代表维希接起'
+  const REPLY = '叮！您的专属客服已上线，请问有什么可以帮您？'
+  const {port} = scripted([BOT, MENU, GREET, PENDING, HUMAN, REPLY])
+  const result = await runFlow(port, {
+    goal: '转人工查询网点电话',
+    model: async () => { throw Error('规则命中时不应调用模型') }
+  })
+  assert.equal(result.modelCalls, 0)
+  assert.deepEqual(result.sent, ['人工客服', '人工客服', '人工客服', '人工客服', '你好，我想查询网点的联系电话'])
+  assert.equal(result.transferAttempts, 4)
+  assert.equal(result.transferConfirmed, true)
+  assert.equal(result.status, 'done')
+  assert.equal(result.reason, '已收到人工客服回复')
+  assert.equal(result.outcome, 'completed')
 })
 
 test('历史已显示人工接入：不重复发人工客服，直接咨询并接收回复', async () => {

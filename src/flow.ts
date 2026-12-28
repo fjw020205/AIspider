@@ -74,7 +74,7 @@ export async function runFlow(port: FlowPort, opts: FlowOptions): Promise<FlowRe
   const goal = opts.goal.trim()
   const order = (opts.order ?? '').trim()
   const maxTurns = opts.maxTurns ?? 8
-  const maxTransfer = opts.maxTransfer ?? 3
+  const maxTransfer = opts.maxTransfer ?? 4
   const resume = opts.resume
   const sent: string[] = resume ? resume.sent.slice() : []
   let transferAttempts = resume?.transferAttempts ?? 0

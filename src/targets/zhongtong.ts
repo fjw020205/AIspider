@@ -3,7 +3,7 @@ import {conversation,messageBody} from '../dify.ts'
 import {runFlow,type FlowPhase,type FlowPort,type FlowRow,type FlowState} from '../flow.ts'
 import {createControl} from '../control.ts'
 import {createEngine} from '../engine.ts'
-import {draftIssue} from '../safety.ts'
+import {classifyAgent,draftIssue} from '../safety.ts'
 
 export const launchMode='enter'
 export const defaultMode=launchMode
@@ -86,7 +86,12 @@ export function sentBaseline(current:Row[],items:Row[],text:string){
   if(selfIndex<0) return null
   for(let i=0;i<selfIndex;i++){
     const row=added[i]
-    if(row.side!=='unknown'||!TIME_LINE.test(row.text)) return null
+    if(row.side==='self') return null
+    if(row.side==='agent'){
+      if(classifyAgent(row.text)!=='human') return null
+      continue
+    }
+    if(row.side==='unknown'&&!TIME_LINE.test(row.text)) return null
   }
   return items.slice(0,aligned.kept+selfIndex+1)
 }
@@ -296,7 +301,7 @@ export async function runFlowTarget(driver:Driver,options:FlowRunOptions){
             const items=await read()
             const base=sentBaseline(current,items,text)
             return {items,base,ok:!!base}
-          },value=>value.ok,{timeoutMs:15000})
+          },value=>value.ok,{timeoutMs:15000,timeoutMessage:'发送回读校验失败，停止且不重发'})
           current=verified.base!
           return true
         },

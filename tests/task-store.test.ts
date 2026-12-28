@@ -177,8 +177,8 @@ test('断点恢复：不重复开场、延续已发送与轮次，继续等待�
   assert.equal(snapshots.at(-1)!.turns, 2)
 })
 
-test('断点恢复：已请求转人工 2 次时最多再请求至 3 次，之后停止并转人工接管', async () => {
-  const {port} = scripted([BOT, BOT])
+test('断点恢复：已请求转人工 2 次时最多再请求至 4 次，之后停止并转人工接管', async () => {
+  const {port} = scripted([BOT, BOT, BOT])
   const result = await runFlow(port, {
     goal: '转人工',
     model: async () => { throw Error('规则命中时不应调用模型') },
@@ -187,8 +187,8 @@ test('断点恢复：已请求转人工 2 次时最多再请求至 3 次，之�
       transferReason: '目标为转人工', turns: 2
     })
   })
-  assert.deepEqual(result.sent, ['人工客服', '人工客服', '人工客服'])
-  assert.equal(result.transferAttempts, 3)
+  assert.deepEqual(result.sent, ['人工客服', '人工客服', '人工客服', '人工客服'])
+  assert.equal(result.transferAttempts, 4)
   assert.equal(result.transferConfirmed, false)
   assert.equal(result.status, 'manual')
   assert.match(result.reason, /未确认转接人工/)
