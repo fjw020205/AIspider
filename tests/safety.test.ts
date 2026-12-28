@@ -90,6 +90,31 @@ test('异常分类：页面、登录、网络、识别与人工接管给出对�
   }
 })
 
+test('异常分类边界：补充常见本地报错文案，未知文案仍归人工接管', () => {
+  const cases = [
+    ['会话已过期', '登录失效'],
+    ['未登录，无法继续发送', '登录失效'],
+    ['身份验证失败，请重新登录', '登录失效'],
+    ['客服标签页已关闭，停止操作', '页面变化'],
+    ['未找到发送按钮，停止操作', '页面变化'],
+    ['未能确认浏览器地址栏，已停止', '页面变化'],
+    ['标题不匹配，已停止', '页面变化'],
+    ['目标缺失或不唯一，停止操作', '页面变化'],
+    ['客服入口不可用', '页面变化'],
+    ['浏览器已关闭，停止操作', '页面变化'],
+    ['connect ETIMEDOUT 10.0.0.1:443', '网络异常'],
+    ['getaddrinfo EAI_AGAIN kf.zto.com', '网络异常'],
+    ['net::ERR_INTERNET_DISCONNECTED', '网络异常'],
+    ['浏览器调试连接已断开', '网络异常'],
+    ['服务响应异常', '网络异常'],
+    ['视觉结果无效', '识别不确定']
+  ] as const
+  for (const [reason, kind] of cases) assert.equal(classifyIssue(reason), kind, reason)
+  for (const unknown of ['出现全新未登记错误 XYZ-42', '上游渠道返回错误码 E-9981', '某个未知失败']) {
+    assert.equal(classifyIssue(unknown), '人工接管', unknown)
+  }
+})
+
 test('规则模板：网点、物流、纯转人工与带咨询的转人工', () => {
   assert.equal(openingRule('查询网点电话'), '你好，我想查询网点的联系电话')
   assert.equal(openingRule('查询快递进度'), '请问我的快递到哪里了？')

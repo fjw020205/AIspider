@@ -70,13 +70,13 @@ python -m venv .venv
 
 | 检查项 | 命令 | 最近实际结果 |
 | --- | --- | --- |
-| Node 全量单测 | `npm.cmd test` | 220 pass / 0 fail（开发113：新增 `tests/observability.test.ts` 6 用例） |
+| Node 全量单测 | `npm.cmd test` | 221 pass / 0 fail（开发118：新增异常分类边界用例；开发113：新增 `tests/observability.test.ts` 6 用例） |
 | 发布与巡检定向单测 | `node --test tests/release.test.ts` | 6 pass / 0 fail |
 | Python 单测 | `.\.venv\Scripts\python -B -m unittest discover -s tests` | `Ran 124 tests OK`（开发111：test_rag 15 + test_resume 58） |
 | 离线检索评测 | `.\.venv\Scripts\python -B python\rag.py eval --check` | `{"ok": true}`；hybrid Recall@3 100.0% / Hit@1 96.2% / 全期望 100.0%（multi 12/12） / 未覆盖拒答率 100.0%（34/34） / 误拒 0.0% / 9.40ms（开发111，bge-small-zh-v1.5-onnx-int8，eval-v3 87 条）；`AISPIDER_EMBEDDER=hash` 回退门禁通过（Hit@1 92.5%） |
 | 构建 | `npm.cmd run build` | 退出 0 |
-| 桌面冒烟 | `npm.cmd run desktop:smoke` | PASS 22（开发113 复跑，含 `model call monitor` 扩展断言与 `knowledge suggest draft`） |
-| 项目巡检 | `npm.cmd run ops:check` | `PASS 7 / SKIP 0`（开发117 最终提交后实测） |
+| 桌面冒烟 | `npm.cmd run desktop:smoke` | PASS 22（开发118 复跑，含 `model call monitor` 扩展断言与 `knowledge suggest draft`） |
+| 项目巡检 | `npm.cmd run ops:check` | `PASS 7 / SKIP 0`（开发118 最终提交后实测） |
 | GitHub Actions CI | 推送到 `main` 触发 `.github/workflows/ci.yml` | `test` 任务 PASS（构建 + Node 220 + Python 124 + RAG eval gate；开发117 运行 `52224769794` success；开发116 运行 `52218491613` success；开发115 运行 `52149869449` success；开发114 文档收口运行 `52147788827` success；开发113 运行 `52146538123` success；开发111 运行 `52134652286` success；首跑 `52133978590` success，回填文档后的 `52134270226` 因 int8 向量跨平台逐元素相等断言失败，改为余弦 ≥0.999 容差后通过）；`v*` 标签发布任务已真实触发并 PASS：`v1.0.1` 标签运行 `51918205421` 的 `test`（1m19s）与 `release`（1m12s）均 success，生成 `AIspider-release.zip` 并创建 Release `v1.0.1`；首次标签运行 `51916294056` 因 release 未先构建 `dist` 导致 C26-5 失败，已修复并移动未成功发布的标签后重跑通过 |
 | 发布包生成 | `npm.cmd run release` | 退出 0，`--no-runtime` 生成 `release/AIspider-1.0.1/`（构建退出 0 / Node 182 / Python 102 通过，桌面冒烟按 `--skip-smoke` 跳过）并同步 `docs/测试报告.md`；同脚本本地包核对 `AIspider.cmd`、`dist/main.mjs`、`config/release.json` 版本 1.0.1、`RELEASE_NOTE.md`、`test-report.md`；完整复制运行时包隔离启动见开发62 |
 
@@ -86,7 +86,14 @@ python -m venv .venv
 .\.venv\Scripts\python tests\desktop.py
 ```
 
-### 本轮（开发117）真实断网现场验证
+### 本轮（开发118）异常分类边界补齐与真实鼠标展开验收
+
+- 异常分类 `src/safety.ts` 补充常见本地报错文案规则：会话过期/未登录/身份验证失败归「登录失效」；标签页、地址栏、标题不匹配、目标缺失/不唯一、按钮缺失、入口不可用、浏览器关闭归「页面变化」；ETIMEDOUT/EAI_AGAIN/net::ERR_*、浏览器调试连接断开、服务响应异常归「网络异常」；视觉结果无效归「识别不确定」；未知文案（如「出现全新未登记错误 XYZ-42」「上游渠道返回错误码 E-9981」）仍归「人工接管」，不按上游私有文案猜测。
+- 先红：新增 `tests/safety.test.ts` 异常分类边界用例后运行 `node --test tests/safety.test.ts`，首条「会话已过期」断言失败（`actual: '人工接管', expected: '登录失效'`）；实现后 `tests/safety.test.ts` 全绿；变异验证移除新增规则后同一断言再次失败，恢复后绿。
+- 开发115 真实鼠标点击展开验收：在生产工作台左侧「成本与可观测性 · 最近调用」用 DPI-aware 真实鼠标点击摘要行，`details` 展开显示「收起」与完整输入（保留换行、自动换行不横向溢出）；成功调用展开后显示输出，错误调用展开后错误信息仍可见；展开前后侧栏与 `.obs-scroll` 无横向溢出；截图见 [展开输入](docs/screenshots/dev118-recent-expanded-input.png)、[展开输出](docs/screenshots/dev118-recent-expanded-output.png)。
+- 回归：`npm.cmd test` 221 pass / 0 fail；Python `Ran 124 tests OK`；`rag.py eval --check` `{"ok": true}`；`npm.cmd run build` 退出 0；`npm.cmd run desktop:smoke` PASS 22；详细记录见 [验证记录.md](验证记录.md)。
+
+### 开发117 真实断网现场验证（历史）
 
 - 断网任务 `task-my6rxbj9-638l`（12:25:10–12:26:16）：发送 1 条「人工客服」后于 12:25:15 真实断开 Wi-Fi，保持断网至等待超时；任务在 12:26:16 以 `manual` 安全停止，原因「等待结果超时，停止且不重复操作」，异常分类「网络异常」，`sent` 仅 1 条且无重发；从断开到停止约 60.7 秒（从发送到停止约 60.8 秒），验证生产 60 秒等待。
 - 恢复任务 `task-my6s0qwn-ok9y`（12:27:50–12:28:14）：恢复 Wi-Fi 并确认联网后重启自动流程，真实客服页面变化被读取（客服代表晓绿接入并回复「您好」），任务以 `status=done`、`outcome=completed`、`transferConfirmed=true`、`modelCalls=0` 结束，`sent` 为「人工客服」×2 +「你好，我想查询网点的联系电话」，无重复发送。
@@ -168,18 +175,19 @@ python -m venv .venv
 
 按优先级从高到低排列：P0 不解决不能说“现在可用/可交付”，P1 影响演示与演示可信度，P2 体验/运维/可暂不做。
 
-### 剩余待做事项（截至开发117）
+### 剩余待做事项（截至开发118）
 
-D104-1 已由开发116 完成真实中通人工客服会话复验（在线转人工接入客服代表苏沐、发送网点电话咨询、收到人工回复，`status=done`、`transferConfirmed=true`、`modelCalls=0`，详见欠债表与验证记录）并关闭；D46-1 已由开发117 完成真实 Wi-Fi 断网下工作台自动流程端到端复验（断网等待约 60.7 秒超时安全停止且不重发，恢复网络后重跑接入人工客服晓绿并完成）并关闭；D44-1 已由开发69/91/101/113 完成并从欠债清单移除；当前剩余：
+D104-1 已由开发116 完成真实中通人工客服会话复验（在线转人工接入客服代表苏沐、发送网点电话咨询、收到人工回复，`status=done`、`transferConfirmed=true`、`modelCalls=0`，详见欠债表与验证记录）并关闭；D46-1 已由开发117 完成真实 Wi-Fi 断网下工作台自动流程端到端复验（断网等待约 60.7 秒超时安全停止且不重发，恢复网络后重跑接入人工客服晓绿并完成）并关闭；D44-1 已由开发69/91/101/113 完成并从欠债清单移除；开发115 展开详情已由开发118 用真实鼠标点击验收；异常分类已由开发118 补齐常见本地文案规则；当前剩余：
 - D50-1 第二台机器启动与 `--no-runtime` 包在缺环境目标机的启动验收。
-- 已知边界（自用不计划实现）：D50-2 安装包/签名/自动更新、D30-1 跨用户/机器、D38-1 300 毫秒强杀窗口/进行中流程不恢复/本机缓存不加密、多显示器、真实客服分布评测、历史 15:11 根因、D25 第二真实业务跳过、Agentic RAG 不做；异常分类按本地报错文本匹配，新增文案需补规则与用例。
-- 低风险未验证项（非欠债）：开发115 最近调用展开详情未做真实鼠标点击视觉验收（桌面冒烟以 DOM `details.open=true` 与内容断言验证）。
+- 已知边界（自用不计划实现）：D50-2 安装包/签名/自动更新、D30-1 跨用户/机器、D38-1 300 毫秒强杀窗口/进行中流程不恢复/本机缓存不加密、多显示器、真实客服分布评测、历史 15:11 根因、D25 第二真实业务跳过、Agentic RAG 不做；异常分类按本地报错文本匹配（开发118 已补常见本地文案规则，未知文案仍按未知停止），新增文案需补规则与用例。
+- 低风险未验证项（非欠债）：无（开发115 最近调用展开详情已由开发118 真实鼠标点击验收，截图 `docs/screenshots/dev118-recent-expanded-input.png` 与 `dev118-recent-expanded-output.png`）。
 - 下方欠债表保留已完成项的历史记录，其余已完成项不再作为待办。
 
 | 优先级 | 编号 | 欠债内容 | 影响 | 状态与后续 |
 | --- | --- | --- | --- | --- |
+| P2 | D118-1 | 开发118 补齐异常分类常见本地报错文案规则（登录失效：会话过期/未登录/身份验证失败；页面变化：标签页/地址栏/标题不匹配/目标缺失或不唯一/按钮/入口不可用/浏览器已关闭；网络异常：ETIMEDOUT/EAI_AGAIN/net::ERR_*/调试连接断开/服务响应异常；识别不确定：视觉结果无效），未知文案仍归「人工接管」；新增单测先红后绿、变异移除规则先红后恢复绿；同时完成开发115 最近调用真实鼠标点击展开验收（完整输入/输出/错误可见、无横向溢出，截图 `docs/screenshots/dev118-recent-expanded-*.png`） | 常见本地报错不再落到默认人工接管，未知文案仍安全停止 | 已完成（开发118）；异常分类文本匹配边界保留，新增文案需补规则与用例 |
 | P1 | D117-1 | 开发117 完成 D46-1 真实断网现场验证：断网任务 `task-my6rxbj9-638l` 发送 1 条「人工客服」后真实断开 Wi-Fi，约 60.7 秒后以 `manual` 安全停止（原因「等待结果超时，停止且不重复操作」，异常分类「网络异常」，`sent` 仅 1 条且无重发），验证生产 60 秒等待；恢复网络后任务 `task-my6s0qwn-ok9y` 真实客服页面变化被读取（客服代表晓绿接入并回复「您好」），以 `status=done`、`outcome=completed`、`transferConfirmed=true`、`modelCalls=0` 结束，`sent` 3 条无重复；现场证据 `tasks.json`/`trace-events.jsonl`/工作台与浏览器截图；无代码改动，回归沿用开发116（Node 220 / Python 124 / eval ok / build 0 / smoke PASS 22） | 真实物理断网下自动流程 60 秒等待、安全停止不重发与恢复端到端已有现场证据 | 已完成（开发117）；D46-1 关闭，剩余 D50-1 与已知边界 |
-| P2 | D115-1 | 开发115 完成工作台「最近调用」摘要 + 可展开详情：每条调用的输入默认压缩为单行摘要（空白折叠、超 64 字截断加 `…`、最多两行），使用原生 `<details>` 点击展开/收起，展开后显示完整输入（保留换行、自动换行）、输出与 traceId/taskId/阶段，错误/问题信息保持可见；摘要与详情均用脱敏后记录，不新增按钮/输入框，`.obs-scroll` 展开前后均无横向溢出；扩展桌面冒烟覆盖默认收起、摘要截断、展开完整输入与无敏感原文；先红 `模型调用监控检查失败 recent-details` → 构建+冒烟 PASS 22；变异 2 项（截断上限改 1000 → `recent-summary` fail；`<details>` 默认 open → `recent-default-open` fail）先红后恢复绿；Node 220 / Python 124 / eval ok | 最近调用不再整段堆提示词，想看完整内容可展开 | 已完成（开发115） |
+| P2 | D115-1 | 开发115 完成工作台「最近调用」摘要 + 可展开详情：每条调用的输入默认压缩为单行摘要（空白折叠、超 64 字截断加 `…`、最多两行），使用原生 `<details>` 点击展开/收起，展开后显示完整输入（保留换行、自动换行）、输出与 traceId/taskId/阶段，错误/问题信息保持可见；摘要与详情均用脱敏后记录，不新增按钮/输入框，`.obs-scroll` 展开前后均无横向溢出；扩展桌面冒烟覆盖默认收起、摘要截断、展开完整输入与无敏感原文；先红 `模型调用监控检查失败 recent-details` → 构建+冒烟 PASS 22；变异 2 项（截断上限改 1000 → `recent-summary` fail；`<details>` 默认 open → `recent-default-open` fail）先红后恢复绿；Node 220 / Python 124 / eval ok | 最近调用不再整段堆提示词，想看完整内容可展开 | 已完成（开发115）；开发118 真实鼠标点击展开验收通过 |
 | P2 | D113-1 | 开发113 完成成本与可观测性收口：模型日志新增可选 `traceId/taskId/phase`（CSV 末尾追加 `TraceId,TaskId,阶段`），新增同目录 `trace-events.jsonl`（`TRACE_EVENT_LOG` 可覆盖）记录 task/rag/draft/vision 事件；建议草稿（RAG→模型→草稿）与自动流程（任务启动→Dify 回复→任务结束）按 `traceId` 串联；写入与读取脱敏新增图片 `data:image/...;base64,...` → `[图片已省略]`；模型与 trace 日志超阈值自动保留最后 `OBS_LOG_MAX_ROWS` 行（`OBS_LOG_MAX_BYTES` 默认 2,000,000 / `OBS_LOG_MAX_ROWS` 默认 3000）；可选预算护栏 `MODEL_BUDGET_DAILY_CNY`/`MODEL_BUDGET_TASK_CNY` 调用前拦截并写 `blocked`、不发请求，未设置不限制；观测视图输出 P95 耗时、成功率、按操作分组 Top5、调用链、事件与预算状态；工作台监控区升级为「成本与可观测性」卡片（保留原指标与 3 个按钮，新增 P95/成功率/预算进度条/按操作/折叠调用链/最近调用，`.obs-scroll` 最高 420px 垂直滚动且无横向溢出，不新增按钮/输入框）；先红 `tests/observability.test.ts` 缺模块 → 6 pass；变异 2 项（预算拦截条件改 `false&&`、trace 事件写入条件改 `false&&`）先红后恢复绿；Node 220 / Python 124 / eval --check ok / build 0 / smoke PASS 22 | 调用链可追踪、预算可护栏、日志可脱敏裁剪，监控页面信息分层且可滚动；费用仍为本地估算不对账 | 已完成（开发113）；费用不对账已收口为口径说明（不再列欠债） |
 | P1 | D112-1 | 开发112 完成 D47-1 远程视觉真实联调与健壮解析：`VISION_MODEL` 可配置默认 `deepseek-flash`（界面称 DeepSeek V4.1-Flash；`v4.1-flash` 非 DeepSeek 可用模型 ID），请求带 `stream:false` 与 DeepSeek `thinking:{type:'disabled'}`；兼容 JSON 对象 `{"items":[...]}`、数组、单对象与 markdown 代码块包裹，统一校验 ≤100 项、`text` 字符串、`x/y` 0–1，异常报「视觉结果无效」；调用写入模型记录（`operation:'vision'`，记录服务/端点/固定输入说明/输出/耗时/token/状态，不记录图片 base64）；仅显式 `--vision` 且控件与本地 OCR 均无文字时调用，默认关闭；使用已提供 DeepSeek 密钥真实联调 `deepseek-flash` 多模态接口，`readText(..., vision=true, adaptive=true)` 返回「客服消息 12345」并完成自适应坐标映射（日志 `DeepSeek / vision / ok / 961ms / 274 tokens`，无密钥与图片泄漏）；先红 4 用例失败 → target.test 43 pass / Node 214；变异 3 项（默认模型回退、关闭 JSON 提取、关闭成功记录）均先红后绿；Python 124 / eval --check ok / build 0 / smoke PASS 22 | 远程视觉从「未真实联调」变为可用并有真实证据；仍仅用于只读/人工核对路径，不自动回复 | 已完成（开发112）；D47-1 关闭 |
 | P2 | D111-1 | 开发111 完成神经 embedding 已知边界升级：从工作区本地 `bge-small-zh-v1.5` 导出 int8 ONNX（24MB）并接入 `python/rag.py`，纯 Python WordPiece 读取 `tokenizer.json`，默认 bge、缺模型/onnxruntime 回退哈希（`AISPIDER_EMBEDDER=hash` 强制回退）；`load_vectors` 按 embedder/语料版本加载已保存向量；多意图保留各子查询语义 Top1；重建 `knowledge/vectors.json`（512 维）与评测报告；`config/release.json` 纳入知识库与模型，`requirements.txt` 显式加 onnxruntime；先红 `errors=4` → test_rag 15 / Python 124；变异 2 项均先红后绿；eval-v3 87 条 hybrid Recall@3 100.0% / Hit@1 96.2% / 全期望 100.0% / 拒答 100.0% / 误拒 0.0% / 9.40ms（vector Hit@1 96.2%，hash 回退门禁 Hit@1 92.5%）；Node 209 / build 0 / smoke PASS 22 / ops PASS 7 / SKIP 0 | 本地检索由哈希升级为离线神经语义向量，未引入外部服务；模型约 24MB 进仓库与发布包 | 已完成（开发111）；神经 embedding 边界关闭，真实客服分布评测仍为已知边界 |
@@ -217,7 +225,7 @@ D104-1 已由开发116 完成真实中通人工客服会话复验（在线转人
 - 真实客服分布评测：离线评测集为自建 87 条（53 覆盖 + 34 应拒答，含 18 对抗），不含真实客户数据；真实脱敏会话分布评测需另行提供数据（开发107 收口 D105-1 时列边界）。
 - 神经 embedding：已由开发111 关闭边界——默认接入本地 `bge-small-zh-v1.5` ONNX int8（512 维，离线、约 24MB，`knowledge/models/bge-small-zh-v1.5/`），缺模型或 onnxruntime 不可用时回退哈希 embedder（`AISPIDER_EMBEDDER=hash` 可强制回退）；int8 相对 fp32 有少量 Hit@1 损失（约 96.2% vs 98.1%），模型文件进仓库与发布包。
 - 历史 15:11 输入回读不一致事件根因：现场无完整日志、未复现；现有守卫发送前停止且不重发，开发108 增加最多 3 次/150ms 瞬态回读重试，根因无法回溯列边界。
-- 异常分类文本匹配：异常分类按本地报错文本匹配，新增页面/接口文案需补规则与用例；未知异常文本按未知停止。
+- 异常分类文本匹配：异常分类按本地报错文本匹配，开发118 已补齐常见本地文案规则（会话过期/未登录/身份验证失败、标签页/地址栏/标题不匹配/目标缺失或不唯一/按钮/入口不可用/浏览器已关闭、ETIMEDOUT/EAI_AGAIN/net::ERR_*/调试连接断开/服务响应异常、视觉结果无效），未知异常文本仍按未知停止（人工接管）；新增页面/接口文案需补规则与用例。
 - D25 第二真实业务 / Agentic RAG：第二个真实业务按用户要求跳过；Agentic RAG 明确不做。
 
 ### 未验证项汇总
