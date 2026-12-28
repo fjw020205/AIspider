@@ -16,7 +16,7 @@
 
 ## 欠债
 - 并发消息插入仍依赖 UIA 气泡稳定性，若页面在发送瞬间整体重排/重置仍会安全停止且不重发；D50-1 与已知边界不变。
-- 执行结果：`tests/target.test.ts` 新增用例先红（actual null）→ 实现后 target/flow/task-store 66 pass、Node 223 / Python 124 / eval ok / build 0 / smoke PASS 22；变异恢复旧限制再次先红、恢复后绿；阶段 6 流程编排（离线试运行、保存/加载/删除、真实只读完成）与阶段 7 历史/成本与可观测性（历史详情、指标/调用链、展开最近调用、导出 CSV 表头含 TraceId/TaskId/阶段）代理实测通过；修复后真实现场新会话复测按用户决定跳过，现场端到端待后续补验。
+- 执行结果：`tests/target.test.ts` 新增用例先红（actual null）→ 实现后 target/flow/task-store 66 pass、Node 223 / Python 124 / eval ok / build 0 / smoke PASS 22；变异恢复旧限制再次先红、恢复后绿；阶段 6 流程编排（离线试运行、保存/加载/删除、真实只读完成）与阶段 7 历史/成本与可观测性（历史详情、指标/调用链、展开最近调用、导出 CSV 表头含 TraceId/TaskId/阶段）代理实测通过；修复后真实现场复测通过（2026-12-28 16:24:58–16:26:02，任务 `task-my70hp7b-n2zi`：新会话 4 次「人工客服」→客服代表安怡接起→自动发送咨询→人工回复「单号」，`done/completed`、`transferAttempts=4`、`transferConfirmed=true`、`modelCalls=0`、`sent` 无重复）；阶段 5 控制未再执行。
 
 # AIspider｜T2 + M｜开发第119轮：转人工请求上限调整为 4 次（修复新会话机器人引导消耗次数导致误停）
 
@@ -38,7 +38,7 @@
 ## 欠债
 - 上限 4 次仍可能遇到机器人引导超过 3 次或站点不转接的情况，届时满 4 次仍安全停止并转人工接管，不继续刷屏；若后续现场再次出现，再按证据调整。
 - D50-1（第二台机器与 `--no-runtime` 目标机验证）与已知边界不变。
-- 执行结果：默认上限 4 与知识库 FAQ 已生效；真实任务 `task-my6w5lgs-2p30` 自动完成 4 次请求并 `transferAttempts=4`、`transferConfirmed=true`，但转人工后发送咨询时遇并发人工问候，旧回读逻辑误报等待超时并停止（已由开发120 修复）；修复后真实现场复测按用户决定跳过。
+- 执行结果：默认上限 4 与知识库 FAQ 已生效；真实任务 `task-my6w5lgs-2p30` 自动完成 4 次请求并 `transferAttempts=4`、`transferConfirmed=true`，但转人工后发送咨询时遇并发人工问候，旧回读逻辑误报等待超时并停止（已由开发120 修复）；修复后真实现场端到端复测已通过（同上任务 `task-my70hp7b-n2zi`）。
 
 # AIspider｜T2 + M｜开发第118轮：异常分类文本匹配边界补齐与开发115 真实鼠标展开验收
 
