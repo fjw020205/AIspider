@@ -4,7 +4,7 @@
 
 ## 界面与真实对话
 
-下图是 2026-12-22 在本机选择「中通客服」并点击「开始采集」后的真实工作台：右侧是实时画面、候选消息（UIA 读到 3 条机器人消息）与核对选择，左侧是业务配置、自动流程、历史任务与模型调用监控入口。采集为只读，不调用模型、不发消息、不上传内容。
+下图是 2026-12-28（开发120）在本机打开「中通客服」后的真实工作台：左侧为业务配置、自动流程与可滚动侧栏（历史任务、成本与可观测性等入口），右上为流程编排入口与实时执行监控、运行日志，右下为「知识库建议草稿 · 仅供参考，不自动发送」。采集为只读，不调用模型、不发消息、不上传内容。
 
 ![AIspider 工作台：中通客服真实采集](docs/screenshots/workbench.png)
 
@@ -51,7 +51,7 @@ python -m venv .venv
 ### 工作台自动流程、历史、监控与流程编排
 
 - **启动自动流程**：`npm.cmd run desktop` → 选择「中通客服」，在右侧「自动流程」填写咨询目标、可选快递单号、最大轮次（1–50）、回复超时（秒，5–300），识别策略沿用既有下拉（自动/UIA/OCR），点击「开始流程」。流程运行时日志与状态实时刷新，可暂停/继续、停止、人工接管；「实时执行监控」显示当前状态、执行步骤、识别区域（X/Y 范围与策略）与对话记录，结束后显示结果、转人工次数、模型调用次数与已发送消息。Dify 密钥仅在主进程读取，不传入渲染层；任务配置（业务/策略/目标/单号/轮次/超时）保存在本机并在重启后恢复，监控/对话/结果从本机历史恢复，运行日志与最近画面也跨整进程重启恢复（渲染层写入后约 300 毫秒内请求主进程立即落盘，强制结束进程一般不再丢最近日志/画面；仅写入后约 300 毫秒内强杀可能丢最后一次写入，正常关闭窗口即时落盘，见 D38-1）；不恢复进行中的流程，也不自动继续或发送。
-- **历史任务与断点恢复**：任务历史保存到本机 `%LOCALAPPDATA%\AIspider\zhongtong\tasks.json`（`FLOW_TASK_STORE` 可覆盖，原子写，最多 20 条，不写密钥/密码/截图、不上传）；重启时上次运行中的任务标为「异常退出 · 待核对」，「历史任务与断点恢复」区可查看状态、阶段、执行步骤、对话、已发送、结果或错误，勾选「我已核对当前客服页面与对话」并点击「继续上次任务」后按历史配置与断点续跑（不重复开场、不重复已发咨询、转人工总次数不超过 3、轮次延续上限）。历史任务区提供「清空历史」按钮，需二次点击确认（首次仅改为「再点确认清空历史」不删除），任务运行中或检测中禁用，清空不可恢复且不自动执行。
+- **历史任务与断点恢复**：任务历史保存到本机 `%LOCALAPPDATA%\AIspider\zhongtong\tasks.json`（`FLOW_TASK_STORE` 可覆盖，原子写，最多 20 条，不写密钥/密码/截图、不上传）；重启时上次运行中的任务标为「异常退出 · 待核对」，「历史任务与断点恢复」区可查看状态、阶段、执行步骤、对话、已发送、结果或错误，勾选「我已核对当前客服页面与对话」并点击「继续上次任务」后按历史配置与断点续跑（不重复开场、不重复已发咨询、转人工总次数不超过 4、轮次延续上限）。历史任务区提供「清空历史」按钮，需二次点击确认（首次仅改为「再点确认清空历史」不删除），任务运行中或检测中禁用，清空不可恢复且不自动执行。
 - **模型调用监控与成本可观测性**：「模型调用监控」区汇总调用次数、成功/拦截/错误数、Token（含输入/输出 Token）、估算费用与平均耗时，并展示最近调用摘要；开发113 起升级为「成本与可观测性」卡片：保留原指标与「导出 CSV」「脱敏历史」「清空记录」3 个按钮，新增 P95 耗时、成功率、预算护栏（单日/单任务进度条，未设置时显示「未设置预算上限」）、按操作聚合 Top5、可折叠调用链（合并模型调用与 trace 事件）与最近调用（开发115：每条最近调用的输入默认显示压缩摘要，最多两行、超过 64 字截断加 `…`，点击「展开/收起」可查看完整输入、输出与 traceId/taskId/阶段，错误信息保持可见）；内容区 `.obs-scroll` 垂直滚动（最高 420px、无横向溢出），不新增按钮/输入框；随启动、测试连接、流程结束及导出/脱敏/清空操作后刷新。调用记录写入 `%LOCALAPPDATA%\AIspider\zhongtong\model-calls.jsonl`（`MODEL_CALL_LOG` 可覆盖），每次调用可带 `traceId/taskId/phase`（CSV 末尾追加 `TraceId,TaskId,阶段`）；同目录新增 `trace-events.jsonl`（`TRACE_EVENT_LOG` 可覆盖）记录 task/rag/draft/vision 事件，建议草稿（RAG 检索→模型→草稿）与自动流程（任务启动→Dify 回复→任务结束）按 `traceId` 串联。每次模型调用的输入/输出/错误在写入与读取时脱敏（密钥、Bearer、凭据字段、订单号、手机号、证件号、单号、图片 `data:image/...;base64,...` → `[图片已省略]`），单字段截断 1000 字符；模型与 trace 日志超过 `OBS_LOG_MAX_BYTES`（默认 2,000,000）时保留最后 `OBS_LOG_MAX_ROWS`（默认 3000）行原子裁剪。可选预算护栏 `MODEL_BUDGET_DAILY_CNY`（单日）/`MODEL_BUDGET_TASK_CNY`（单任务）在调用前检查，达到上限写 `blocked` 记录且不发请求，未设置不限制。服务返回 `prompt_tokens`/`completion_tokens` 时分别记录输入/输出 Token 并按输入/输出单价计费（默认 Dify ¥1/百万、DeepSeek ¥2/百万，可用 `DIFY_PRICE_PER_MILLION`、`DEEPSEEK_PRICE_PER_MILLION` 或 `*_INPUT_PRICE_PER_MILLION`、`*_OUTPUT_PRICE_PER_MILLION` 覆盖），未返回拆分或仅有总量时按总 Token 估算，仅作估算不代表账单，预算护栏也不是服务商账单对账。监控区提供「导出 CSV」（脱敏记录导出到日志同目录 `exports/model-calls-<本地时间>.csv`，UTF-8 BOM 可直接用表格打开）、「脱敏历史」（重写历史文件为脱敏有效行并丢弃坏行，同时覆盖 trace 日志）、「清空记录」（删除调用记录与 trace 日志）；脱敏与清空需二次点击确认（首次点击仅把按钮改为「再点确认脱敏/清空」），任务运行中禁用，导出只读随时可用。
 - **异常处理**：自动流程发送、读取、等待或模型判断抛错时安全暂停并标为「待人工接管」，不自动重试、不重复发送，保留目标页前台；按页面变化、登录失效、网络异常、识别不确定、人工接管五类展示原因与处理建议，任务记录保留分类与建议。真实客服边界：用户已授权可多次真实测试（2026-12-25），仍只发送正常咨询文本、失败不自动重发、禁止刷屏；人工服务时间 8:30–21:00 外收到非人工提示立即停止不重发；`--control` 交互按键请本人在真实终端单次复核。
 - **通用执行引擎与插件**：通用执行引擎位于 `src/engine.ts`，提供窗口定位、识别（UIA/OCR 自动回退）、点击、输入、等待与独立校验；中通自动流程与记事本只读示例已复用，单独回归 `node --test tests/engine.test.ts`。业务插件配置与流程注册位于 `desktop/apps.ts`，采集按插件 `capture` 配置驱动、流程经 `runBusinessFlow` 调度、界面与主进程不再写死具体业务标识，单独回归 `node --test tests/plugin.test.ts`。专用浏览器启动时只最大化一次，已最大化不重复操作；后续定位/绑定不会先把中通窗口还原成普通窗口。
@@ -70,14 +70,14 @@ python -m venv .venv
 
 | 检查项 | 命令 | 最近实际结果 |
 | --- | --- | --- |
-| Node 全量单测 | `npm.cmd test` | 221 pass / 0 fail（开发118：新增异常分类边界用例；开发113：新增 `tests/observability.test.ts` 6 用例） |
+| Node 全量单测 | `npm.cmd test` | 223 pass / 0 fail（开发120：新增发送回读并发人工问候用例，`tests/target.test.ts` 46 pass、`tests/flow.test.ts` 14 pass；开发113：`tests/observability.test.ts` 6 用例） |
 | 发布与巡检定向单测 | `node --test tests/release.test.ts` | 6 pass / 0 fail |
 | Python 单测 | `.\.venv\Scripts\python -B -m unittest discover -s tests` | `Ran 124 tests OK`（开发111：test_rag 15 + test_resume 58） |
 | 离线检索评测 | `.\.venv\Scripts\python -B python\rag.py eval --check` | `{"ok": true}`；hybrid Recall@3 100.0% / Hit@1 96.2% / 全期望 100.0%（multi 12/12） / 未覆盖拒答率 100.0%（34/34） / 误拒 0.0% / 9.40ms（开发111，bge-small-zh-v1.5-onnx-int8，eval-v3 87 条）；`AISPIDER_EMBEDDER=hash` 回退门禁通过（Hit@1 92.5%） |
 | 构建 | `npm.cmd run build` | 退出 0 |
-| 桌面冒烟 | `npm.cmd run desktop:smoke` | PASS 22（开发118 复跑，含 `model call monitor` 扩展断言与 `knowledge suggest draft`） |
-| 项目巡检 | `npm.cmd run ops:check` | `PASS 7 / SKIP 0`（开发118 最终提交后实测） |
-| GitHub Actions CI | 推送到 `main` 触发 `.github/workflows/ci.yml` | `test` 任务 PASS（构建 + Node 221 + Python 124 + RAG eval gate；开发118 运行 `52228361664` success；开发117 运行 `52224769794` success；开发116 运行 `52218491613` success；开发115 运行 `52149869449` success；开发114 文档收口运行 `52147788827` success；开发113 运行 `52146538123` success；开发111 运行 `52134652286` success；首跑 `52133978590` success，回填文档后的 `52134270226` 因 int8 向量跨平台逐元素相等断言失败，改为余弦 ≥0.999 容差后通过）；`v*` 标签发布任务已真实触发并 PASS：`v1.0.1` 标签运行 `51918205421` 的 `test`（1m19s）与 `release`（1m12s）均 success，生成 `AIspider-release.zip` 并创建 Release `v1.0.1`；首次标签运行 `51916294056` 因 release 未先构建 `dist` 导致 C26-5 失败，已修复并移动未成功发布的标签后重跑通过 |
+| 桌面冒烟 | `npm.cmd run desktop:smoke` | PASS 22（开发120 复跑，含 `model call monitor` 扩展断言与 `knowledge suggest draft`） |
+| 项目巡检 | `npm.cmd run ops:check` | `PASS 7 / SKIP 0`（开发120 最终提交后实测） |
+| GitHub Actions CI | 推送到 `main` 触发 `.github/workflows/ci.yml` | `test` 任务 PASS（构建 + Node 223 + Python 124 + RAG eval gate；开发120 运行 `52251808668` success，回填提交 `52252130982` success；开发118 运行 `52228361664` success；开发117 运行 `52224769794` success；开发116 运行 `52218491613` success；开发115 运行 `52149869449` success；开发114 文档收口运行 `52147788827` success；开发113 运行 `52146538123` success；开发111 运行 `52134652286` success；首跑 `52133978590` success，回填文档后的 `52134270226` 因 int8 向量跨平台逐元素相等断言失败，改为余弦 ≥0.999 容差后通过）；`v*` 标签发布任务已真实触发并 PASS：`v1.0.1` 标签运行 `51918205421` 的 `test`（1m19s）与 `release`（1m12s）均 success，生成 `AIspider-release.zip` 并创建 Release `v1.0.1`；首次标签运行 `51916294056` 因 release 未先构建 `dist` 导致 C26-5 失败，已修复并移动未成功发布的标签后重跑通过 |
 | 发布包生成 | `npm.cmd run release` | 退出 0，`--no-runtime` 生成 `release/AIspider-1.0.1/`（构建退出 0 / Node 182 / Python 102 通过，桌面冒烟按 `--skip-smoke` 跳过）并同步 `docs/测试报告.md`；同脚本本地包核对 `AIspider.cmd`、`dist/main.mjs`、`config/release.json` 版本 1.0.1、`RELEASE_NOTE.md`、`test-report.md`；完整复制运行时包隔离启动见开发62 |
 
 `npm.cmd test` 检查通信、目标加载、识别降级、模拟回复及发布/巡检逻辑。`tests/desktop.py` 会打开独立窗口并移动鼠标、输入测试文字，请勿抢占焦点，预期 UIA、mouse + keyboard + readback、MSS + OCR 三项 PASS（该脚本不在上面的自动巡检里）：
@@ -86,7 +86,14 @@ python -m venv .venv
 .\.venv\Scripts\python tests\desktop.py
 ```
 
-### 本轮（开发118）异常分类边界补齐与真实鼠标展开验收
+### 本轮（开发119/120）转人工上限 4 次与发送回读兼容并发人工问候
+
+- 开发119：默认转人工请求上限由 3 调整为 4，断点恢复校验同步为 4，知识库 FAQ、向量与评测报告同步；真实任务 `task-my6w5lgs-2p30` 验证 `transferAttempts=4`、`transferConfirmed=true`。
+- 开发120：`sentBaseline` 允许发送期间新到的人工接入/问候行出现在我方新消息前（仍拒绝普通客服行、重复我方消息、前置插入与页面重置），发送回读超时文案改为「发送回读校验失败，停止且不重发」；先红 `actual: null` → 实现后绿、变异恢复旧限制再次先红、恢复后绿；修复后真实现场复测按用户决定跳过。
+- 阶段 6/7 代理实测：流程编排离线试运行、保存/加载/删除、真实只读完成；历史详情、成本与可观测性、最近调用展开、导出 CSV 表头含 `TraceId,TaskId,阶段`。
+- 回归：`npm.cmd test` 223 pass / 0 fail；Python `Ran 124 tests OK`；`rag.py eval --check` `{"ok": true}`；`npm.cmd run build` 退出 0；`npm.cmd run desktop:smoke` PASS 22；详细记录见 [验证记录.md](验证记录.md)。
+
+### 开发118 异常分类边界补齐与真实鼠标展开验收（历史）
 
 - 异常分类 `src/safety.ts` 补充常见本地报错文案规则：会话过期/未登录/身份验证失败归「登录失效」；标签页、地址栏、标题不匹配、目标缺失/不唯一、按钮缺失、入口不可用、浏览器关闭归「页面变化」；ETIMEDOUT/EAI_AGAIN/net::ERR_*、浏览器调试连接断开、服务响应异常归「网络异常」；视觉结果无效归「识别不确定」；未知文案（如「出现全新未登记错误 XYZ-42」「上游渠道返回错误码 E-9981」）仍归「人工接管」，不按上游私有文案猜测。
 - 先红：新增 `tests/safety.test.ts` 异常分类边界用例后运行 `node --test tests/safety.test.ts`，首条「会话已过期」断言失败（`actual: '人工接管', expected: '登录失效'`）；实现后 `tests/safety.test.ts` 全绿；变异验证移除新增规则后同一断言再次失败，恢复后绿。
